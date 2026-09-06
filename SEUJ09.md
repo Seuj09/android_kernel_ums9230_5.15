@@ -28,12 +28,12 @@
 
 ### Suggested build (AOSP `build/build.sh` style)
 
-Requires a full Android kernel build host (clang toolchain, `build/` scripts or kleaf). Not runnable on a bare VPS without that env.
-
 ```bash
 # Example layout:
 #   $ROOT/common  -> this repo (android_kernel_ums9230_5.15)
 #   $ROOT/modules -> companion (android_kernel_modules_and_devicetree_realme_ums9230)
+#   $ROOT/build   -> android-kernel build scripts (from AOSP kernel/build)
+#   $ROOT/prebuilts -> clang + build tools
 
 export ROOT_DIR=$PWD
 export KERNEL_DIR=common
@@ -41,10 +41,6 @@ export BUILD_CONFIG=common/build.config/build.config.gki.aarch64.ums9230_user
 export BSP_BUILD_DT_OVERLAY=y
 export BSP_BUILD_ANDROID_OS=y
 export BSP_BUILD_FAMILY=qogirl6
-
-# Prefer Image-only first (skip EXT_MODULES) if probing Gate A:
-# export BSP_DTSONLY_CONFIG=true   # DT only, if supported
-# or set SKIP / empty EXT_MODULES via BSP_SPECIFIED_KO_CONFIG as needed
 
 build/build.sh
 ```
@@ -56,7 +52,15 @@ build/build.sh
 - `arch/arm64/boot/dts/sprd/ums9230-hulk-overlay.dtbo`
 - Matching `Module.symvers` / out dir for Gate B
 
-**Status:** tree + commands documented. **Build not executed here** — needs AOSP kernel build environment / Cloud Agents (unavailable on current plan).
+### Status / blocker (2026-09-06)
+
+**Gate A not built.** Concrete toolchain blocker:
+
+1. Cursor Cloud Agents unavailable on current plan (cannot run remote kernel build VM).
+2. No registered Grok Bot local machines (`ListMachines` empty).
+3. Coder box has ~109 GiB free but **no** `clang`, `aarch64` cross-gcc, `bazel`, or AOSP `build/build.sh` + prebuilts tree.
+
+Unblock options: connect a Linux build PC (register machine / SSH), upgrade for Cloud Agents, or point this agent at an existing kernel build workspace with prebuilts.
 
 ## Gate B — vendor_dlkm (required for bootable AnyKernel)
 
@@ -71,7 +75,7 @@ Plan:
 3. Package `.ko` outputs into `vendor_dlkm.img` (or AnyKernel `modules/` + device dlkm layout).
 4. Flash story: **boot Image + HULK DTBO + vendor_dlkm** — not Image-only unless ABI-compatible with stock modules is proven.
 
-Exact `make`/`bazel` packaging lines for `vendor_dlkm.img` depend on the device’s Android build (e.g. `BOARD_VENDOR_DLKMIMAGE_*`); fill in once Gate A out dir exists on a real build host.
+Exact packaging lines for `vendor_dlkm.img` depend on the device’s Android build (`BOARD_VENDOR_DLKMIMAGE_*`); fill in once Gate A out dir exists on a real build host.
 
 ## Flash / AnyKernel
 
