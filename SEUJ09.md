@@ -1,44 +1,77 @@
 # Seuj09 — bootable HULK / UMS9230 5.15 GKI
 
-**Base upstream:** `realme-kernel-opensource/android_kernel_realme_ums9230` branch `realme/ums9230_v_15.0`  
-**Base SHA:** `b5a613ab9f46756d5e475fbdb0a01e4f29018f3e` (5.15.178 / RMX3830 export)
+**Repo:** https://github.com/Seuj09/android_kernel_ums9230_5.15  
+**Base upstream:** `realme-kernel-opensource/android_kernel_realme_ums9230` @ `realme/ums9230_v_15.0`  
+**Base SHA:** `b5a613ab9f46756d5e475fbdb0a01e4f29018f3e` (5.15.178 / RMX3830 export)  
+**Working branch:** `main` (base + these notes @ tip beyond base)
 
 **Scope:** bootable-only stock A15 HULK GKI. No KernelSU/KSUN, no baseband-guard/BBG.
-
-**Locked working repo (target):** https://github.com/Seuj09/android_kernel_ums9230_5.15  
-(This fork is the seed source until that repo holds the full tree.)
 
 ## Companion (modules + DT)
 
 - Upstream: https://github.com/realme-kernel-opensource/android_kernel_modules_and_devicetree_realme_ums9230
 - Seuj09 mirror: https://github.com/Seuj09/android_kernel_modules_and_devicetree_realme_ums9230 (`main` @ `090fbf46e0061bdff8ac5bc0a805f95c1f2111a0`)
-- Board DT for HULK lives mainly in **this** common kernel under `arch/arm64/boot/dts/sprd/` (not only the companion).
+- Layout expected by build.config: companion checked out beside this tree as `../modules` (paths like `../modules/kernel5.15/...`).
+- Board DT for HULK is in **this** common kernel: `arch/arm64/boot/dts/sprd/ums9230-hulk-overlay.dts` (base `ums9230-base.dts`).
 
 ## Gate A — stock HULK Image + DTBO
 
-Config merge:
+### Verified in-tree paths
 
-- `gki_defconfig` ⊕ `sprd_gki.fragment` ⊕ `sprd_gki_sharkl6.fragment`
+- Fragments: `arch/arm64/configs/gki_defconfig`, `sprd_gki.fragment`, `sprd_gki_sharkl6.fragment`
+- Official UMS9230 GKI build.config (Realme/Unisoc):
+  - `build.config/build.config.gki.aarch64.ums9230_user`
+  - Merges **`gki_defconfig` ⊕ `sprd_gki_sharkl6.fragment`** only (sharkl6 is the SoC fragment; `sprd_gki.fragment` also exists if you want an explicit triple merge).
+- DT (when `BSP_BUILD_DT_OVERLAY=y`, `BSP_BUILD_ANDROID_OS=y`, `BSP_BUILD_FAMILY=qogirl6`):
+  - `ums9230-base.dtb` + **`ums9230-hulk-overlay.dtbo`** (fallback `ums9230-hulkM-overlay.dtbo`)
+  - Do **not** use latte overlays for FreeYond M5A / HULK.
 
-DT:
+### Suggested build (AOSP `build/build.sh` style)
 
-- `ums9230-base.dtb` + **`ums9230-hulk-overlay.dtbo`** (fallback `hulkM`)
-- Do **not** use latte overlays for FreeYond M5A / HULK.
+Requires a full Android kernel build host (clang toolchain, `build/` scripts or kleaf). Not runnable on a bare VPS without that env.
 
-Artifacts: `Image` (or `Image.gz` / GKI packaging as produced by the tree) + HULK DTBO.
+```bash
+# Example layout:
+#   $ROOT/common  -> this repo (android_kernel_ums9230_5.15)
+#   $ROOT/modules -> companion (android_kernel_modules_and_devicetree_realme_ums9230)
+
+export ROOT_DIR=$PWD
+export KERNEL_DIR=common
+export BUILD_CONFIG=common/build.config/build.config.gki.aarch64.ums9230_user
+export BSP_BUILD_DT_OVERLAY=y
+export BSP_BUILD_ANDROID_OS=y
+export BSP_BUILD_FAMILY=qogirl6
+
+# Prefer Image-only first (skip EXT_MODULES) if probing Gate A:
+# export BSP_DTSONLY_CONFIG=true   # DT only, if supported
+# or set SKIP / empty EXT_MODULES via BSP_SPECIFIED_KO_CONFIG as needed
+
+build/build.sh
+```
+
+**Gate A artifacts to collect:**
+
+- `arch/arm64/boot/Image` / `Image.gz` / `Image.lz4` (as produced)
+- `arch/arm64/boot/dts/sprd/ums9230-base.dtb`
+- `arch/arm64/boot/dts/sprd/ums9230-hulk-overlay.dtbo`
+- Matching `Module.symvers` / out dir for Gate B
+
+**Status:** tree + commands documented. **Build not executed here** — needs AOSP kernel build environment / Cloud Agents (unavailable on current plan).
 
 ## Gate B — vendor_dlkm (required for bootable AnyKernel)
 
-GKI alone is not enough: vendor modules must be built from the companion tree **against that Gate A Image** so vermagic / KMI match.
+GKI alone is not enough: vendor modules must be built from the companion **against that Gate A Image** so vermagic / KMI match.
+
+The stock `ums9230_user` build.config already lists `EXT_MODULES=` under `../modules/kernel5.15/...` and `../modules/common/...` — that *is* the vendor module set when the companion is present.
 
 Plan:
 
-1. Build Gate A Image; keep the matching Module.symvers / kernel build out dir.
-2. Build vendor modules from `android_kernel_modules_and_devicetree_realme_ums9230` (Seuj09 mirror or upstream) pointed at that kernel (typically `KERNEL_SRC` / `OUT_DIR` / kleaf `//common:kernel_aarch64` style deps — exact command depends on whether this export is make-based or Bazel/kleaf).
-3. Package modules into `vendor_dlkm` (or AnyKernel `modules/` + dlkm image as used on device).
-4. Flash story: **boot Image + DTBO + vendor_dlkm** — not Image-only unless ABI compatibility with stock modules is proven.
+1. Complete Gate A; keep out dir + `Module.symvers`.
+2. Rebuild with companion at `../modules` so `EXT_MODULES` compile against that kernel (same `BUILD_CONFIG`).
+3. Package `.ko` outputs into `vendor_dlkm.img` (or AnyKernel `modules/` + device dlkm layout).
+4. Flash story: **boot Image + HULK DTBO + vendor_dlkm** — not Image-only unless ABI-compatible with stock modules is proven.
 
-Document exact `make`/`bazel` lines here once Gate A out dir exists.
+Exact `make`/`bazel` packaging lines for `vendor_dlkm.img` depend on the device’s Android build (e.g. `BOARD_VENDOR_DLKMIMAGE_*`); fill in once Gate A out dir exists on a real build host.
 
 ## Flash / AnyKernel
 
