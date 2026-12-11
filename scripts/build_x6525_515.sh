@@ -16,6 +16,7 @@ CLANG_DIR="${CLANG_DIR:-$ROOT_DIR/clang}"
 MKDTBOIMG="${MKDTBOIMG:-$ROOT_DIR/tools/mkdtboimg.py}"
 LTO_MODE="${LTO_MODE:-thin}"
 USE_CCACHE="${USE_CCACHE:-0}"
+DTBO_ONLY="${DTBO_ONLY:-0}"
 JOBS="${JOBS:-$(nproc)}"
 
 export PATH="$CLANG_DIR/bin:$PATH"
@@ -109,6 +110,28 @@ make "${MAKE_FLAGS[@]}" olddefconfig
 
 echo "=== [2/6] Building DTBs first (fail-fast) then Image, Image.lz4, Image.gz, and in-tree modules ==="
 make "${MAKE_FLAGS[@]}" -j"$JOBS" dtbs
+
+if [ "$DTBO_ONLY" = "1" ]; then
+  echo "=== [DTBO_ONLY=1] Fast packaging & verifying DTB + DTBO only ==="
+  cp -v "$OUT_DIR/arch/arm64/boot/dts/sprd/ums9230-base.dtb" "$DIST_DIR/dtb/"
+  cp -v "$OUT_DIR/arch/arm64/boot/dts/sprd/ums9230-x6525-overlay.dtbo" "$DIST_DIR/dtbo/"
+  BASE_DTB="$DIST_DIR/dtb/ums9230-base.dtb"
+  DTBO_FILE="$DIST_DIR/dtbo/ums9230-x6525-overlay.dtbo"
+  if [ -f "$MKDTBOIMG" ]; then
+    python3 "$MKDTBOIMG" create "$DIST_DIR/dtb/dtb-vendor_boot.img" --page_size=2048 "$BASE_DTB" --id=0x0 --rev=0x0
+    python3 "$MKDTBOIMG" create "$DIST_DIR/dtbo/dtbo-single.img" --page_size=2048 "$DTBO_FILE" --id=0x00001900 --rev=0x0
+    MULTI_ARGS=()
+    for idx in $(seq 0 20); do
+      MULTI_ARGS+=("$DTBO_FILE" "--id=0x00001900" "--rev=0x0")
+    done
+    python3 "$MKDTBOIMG" create "$DIST_DIR/dtbo/dtbo-x6525-multi.img" --page_size=2048 "${MULTI_ARGS[@]}"
+  fi
+  fdtoverlay -i "$BASE_DTB" -o "$OUT_DIR/merged_verify.dtb" "$DTBO_FILE"
+  echo "fdtoverlay merge PASS!"
+  (cd "$DIST_DIR" && sha256sum dtb/* dtbo/* > SHA256SUMS.txt)
+  exit 0
+fi
+
 make "${MAKE_FLAGS[@]}" -j"$JOBS" Image Image.lz4 Image.gz modules
 
 KREL="$(make -s "${MAKE_FLAGS[@]}" kernelrelease)"
