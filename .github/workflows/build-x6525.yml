@@ -31,7 +31,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            bc bison build-essential cpio device-tree-compiler flex \
+            bc bison build-essential cpio device-tree-compiler dwarves flex \
             kmod libelf-dev libssl-dev lz4 python3 rsync xz-utils zstd
 
       - name: Checkout kernel tree (common)
