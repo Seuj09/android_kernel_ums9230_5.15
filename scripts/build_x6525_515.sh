@@ -289,14 +289,16 @@ done
 echo "--- Building Mali GPU (kernel5.15/gpu/natt/mali) ---"
 MALI_DIR="$MODULES_DIR/kernel5.15/gpu/natt/mali"
 MALI_LOG="$DIST_DIR/logs/ext_gpu_natt_mali.log"
+sed -i '/^    mali_power_gpu_work_period_trace.o \\$/d' "$MALI_DIR/Kbuild" || true
 if make "${MAKE_FLAGS[@]}" -j"$JOBS" \
   "M=$MALI_DIR" \
   "CONFIG_MALI_MIDGARD=m" \
   "CONFIG_MALI_DUMP_KATOM=y" \
+  "CONFIG_MALI_TRACE_POWER_GPU_WORK_PERIOD=y" \
   "CONFIG_MALI_PLATFORM_NAME=qogirl6" \
   "CONFIG_MALI_BOARD_PLATFORM=ums9230" \
   "CONFIG_TARGET_BOARD=ums9230_x6525" \
-  "EXTRA_CFLAGS=-DCONFIG_MALI_DUMP_KATOM" \
+  "EXTRA_CFLAGS=-DCONFIG_MALI_DUMP_KATOM=1 -DCONFIG_MALI_TRACE_POWER_GPU_WORK_PERIOD=1" \
   "KBUILD_EXTRA_SYMBOLS=$EXTRA_SYMVERS" \
   modules >"$MALI_LOG" 2>&1; then
   make "${MAKE_FLAGS[@]}" "M=$MALI_DIR" \
