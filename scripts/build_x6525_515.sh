@@ -115,10 +115,36 @@ rm -rf "$STAGING_DIR"
 make "${MAKE_FLAGS[@]}" INSTALL_MOD_PATH="$STAGING_DIR" INSTALL_MOD_STRIP=1 modules_install
 
 echo "=== [4/6] Building external Unisoc 5.15 modules ==="
+
+# Stub out Realme-only Himax/OCP2131 ODM hooks in dispc so sprd-drm.ko is standalone on X6525
+DISPC_DIR="$MODULES_DIR/kernel5.15/display/dispc"
+if [ -d "$DISPC_DIR" ] && [ ! -f "$DISPC_DIR/x6525_odm_stubs.c" ]; then
+  cat > "$DISPC_DIR/x6525_odm_stubs.c" <<'EOF'
+// SPDX-License-Identifier: GPL-2.0-only
+#include <linux/types.h>
+
+int tp_gesture;
+int touch_black_test;
+int himax_mcu_vsn_recovery_flag;
+
+int set_lcm_bias_voltage_parameter(u8 *val, int size) { return 0; }
+int set_lcm_bias_voltage_for_sprd(void) { return 0; }
+int set_lcm_bias_voltage_parameter_ocp2131(u8 *val, int size) { return 0; }
+int set_lcm_bias_voltage_for_sprd_ocp2131(void) { return 0; }
+int lcd_bias_get_register_val(u8 register_addr) { return 0; }
+int himax_chip_common_resume_esd(void) { return 0; }
+int himax_chip_common_suspend_esd(void) { return 0; }
+EOF
+  sed -i 's/^obj-\$(CONFIG_UNISOC_DISP) := sprd-drm.o/sprd-drm-y += x6525_odm_stubs.o\nobj-$(CONFIG_UNISOC_DISP) := sprd-drm.o/' "$DISPC_DIR/Kbuild"
+fi
+
 REQUIRED_EXT_MODULES=(
   "kernel5.15/dmabufheap"
   "kernel5.15/display/gsp"
   "kernel5.15/display/dispc"
+)
+
+OPTIONAL_EXT_MODULES=(
   "kernel5.15/wcn/bsp/unisoc_wcn_bsp"
   "kernel5.15/wcn/bluetooth/driver"
   "kernel5.15/wcn/gnss/unisoc_gnss/gnss_common_ctl"
@@ -126,9 +152,6 @@ REQUIRED_EXT_MODULES=(
   "kernel5.15/wcn/gnss/unisoc_gnss/gnss_pmnotify_ctl"
   "kernel5.15/wcn/fm/driver"
   "kernel5.15/wcn/wlan/wlan_combo"
-)
-
-OPTIONAL_EXT_MODULES=(
   "kernel5.15/video/sprd-vsp-power"
   "kernel5.15/video/sprd-vpu"
   "kernel5.15/video/sprd-jpg"
