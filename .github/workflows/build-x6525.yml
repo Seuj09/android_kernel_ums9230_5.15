@@ -112,8 +112,8 @@ jobs:
           MODULES_DIR: ${{ github.workspace }}/modules
           CLANG_DIR: ${{ github.workspace }}/clang
           MKDTBOIMG: ${{ github.workspace }}/tools/mkdtboimg.py
-          LTO_MODE: ${{ github.event.inputs.lto || 'thin' }}
-          DTBO_ONLY: ${{ github.event.inputs.dtbo_only == true && '1' || '0' }}
+          LTO_MODE: ${{ inputs.lto || 'thin' }}
+          DTBO_ONLY: ${{ inputs.dtbo_only == true && '1' || '0' }}
           USE_CCACHE: "1"
         run: |
           chmod +x common/scripts/build_x6525_515.sh
