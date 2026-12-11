@@ -164,25 +164,16 @@ void get_hardware_info_data(enum hardware_id id, const void *data) {}
 EOF
 fi
 
-# 4c) Stub Huaqin hardware_info in silead_fp and camera/sensor so both are standalone
+# 4c) Strip Huaqin hardware_info calls from silead_fp and camera/sensor so both build standalone
 SILEAD_DIR="$MODULES_DIR/kernel5.15/input/fingerprint/silead"
-if [ -d "$SILEAD_DIR" ] && [ ! -f "$SILEAD_DIR/x6525_hwinfo_stub.c" ]; then
-  cat > "$SILEAD_DIR/x6525_hwinfo_stub.c" <<'EOF'
-// SPDX-License-Identifier: GPL-2.0-only
-#include <linux/hardware_info.h>
-void get_hardware_info_data(enum hardware_id id, const void *data) {}
-EOF
-  sed -i 's/^obj-m := \$(KO_MODULE_NAME).o/silead_fp-y := silead_fp.o x6525_hwinfo_stub.o\nobj-m := $(KO_MODULE_NAME).o/' "$SILEAD_DIR/Kbuild" || true
+if [ -d "$SILEAD_DIR" ]; then
+  sed -i '/get_hardware_info_data(/d' "$SILEAD_DIR/silead_fp.c" || true
 fi
 
 CAM_SENSOR_DIR="$MODULES_DIR/common/camera/sensor"
-if [ -d "$CAM_SENSOR_DIR" ] && [ ! -f "$CAM_SENSOR_DIR/x6525_hwinfo_stub.c" ]; then
+if [ -d "$CAM_SENSOR_DIR" ]; then
   sed -i 's|../../../../kernel5.15/kernel5.15/include/linux/hardware_info.h|linux/hardware_info.h|g' "$CAM_SENSOR_DIR/sprd_sensor_core.c" || true
-  cat > "$CAM_SENSOR_DIR/x6525_hwinfo_stub.c" <<'EOF'
-// SPDX-License-Identifier: GPL-2.0-only
-#include <linux/hardware_info.h>
-void get_hardware_info_data(enum hardware_id id, const void *data) {}
-EOF
+  sed -i '/get_hardware_info_data(/d' "$CAM_SENSOR_DIR/sprd_sensor_core.c" || true
 fi
 
 # 4d) Fix missing sound/usb header path for usb_offload
@@ -221,6 +212,9 @@ OPTIONAL_EXT_MODULES=(
   "kernel5.15/audio/sprd_audio/mcdt/mcdt_r2p0"
   "kernel5.15/audio/sprd_audio/audiopipe"
   "kernel5.15/audio/sprd_audio/usb_offload"
+  "kernel5.15/audio/sprd/codec/sprd/sipa_drv_3_1_10/driver"
+  "kernel5.15/audio/sprd/codec/sprd/sipa_drv_3_1_10/tuning"
+  "kernel5.15/audio/sprd/machine/sprd_card"
   "kernel5.15/audio/sprd/platform/platform_routing"
   "kernel5.15/audio/sprd/platform/deepbuffer"
   "kernel5.15/audio/sprd/platform/dmaengine_pcm"
@@ -228,14 +222,11 @@ OPTIONAL_EXT_MODULES=(
   "kernel5.15/audio/sprd/dai/vbc/v4/vbc_dai"
   "kernel5.15/audio/sprd/dai/vbc/v4/fe_dai"
   "kernel5.15/audio/sprd/codec/dummy-codec"
-  "kernel5.15/audio/sprd/codec/sprd/sipa_drv_3_1_10/driver"
-  "kernel5.15/audio/sprd/codec/sprd/sipa_drv_3_1_10/tuning"
   "kernel5.15/audio/sprd/codec/sprd/sc2730/power_dev"
   "kernel5.15/audio/sprd/codec/sprd/sc2730/power"
   "kernel5.15/audio/sprd/codec/sprd/sc2730/codec"
   "kernel5.15/audio/sprd/codec/sprd/pdm_r2p0"
   "kernel5.15/audio/sprd/codec/sprd/ucp1301"
-  "kernel5.15/audio/sprd/machine/sprd_card"
   "common/camera/mmdvfs"
   "common/camera/cpp"
   "common/camera/flash/flash_drv"
@@ -264,6 +255,7 @@ build_ext_mod() {
   fi
 
   echo "--- Building external module: $rel (required=$required) ---"
+  rm -f "$mod_path"/*.mod.c "$mod_path"/*.mod.o "$mod_path"/*.mod
   local cmd=(
     make "${MAKE_FLAGS[@]}"
     -j"$JOBS"
@@ -300,9 +292,11 @@ MALI_LOG="$DIST_DIR/logs/ext_gpu_natt_mali.log"
 if make "${MAKE_FLAGS[@]}" -j"$JOBS" \
   "M=$MALI_DIR" \
   "CONFIG_MALI_MIDGARD=m" \
+  "CONFIG_MALI_DUMP_KATOM=y" \
   "CONFIG_MALI_PLATFORM_NAME=qogirl6" \
   "CONFIG_MALI_BOARD_PLATFORM=ums9230" \
   "CONFIG_TARGET_BOARD=ums9230_x6525" \
+  "EXTRA_CFLAGS=-DCONFIG_MALI_DUMP_KATOM" \
   "KBUILD_EXTRA_SYMBOLS=$EXTRA_SYMVERS" \
   modules >"$MALI_LOG" 2>&1; then
   make "${MAKE_FLAGS[@]}" "M=$MALI_DIR" \
