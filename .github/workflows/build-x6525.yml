@@ -53,9 +53,9 @@ jobs:
           ln -sfn "$GITHUB_WORKSPACE/companion/bsp/modules" "$GITHUB_WORKSPACE/modules"
           ls -la "$GITHUB_WORKSPACE/modules"
 
-      - name: Cache AOSP clang-r450784e
+      - name: Restore cached AOSP clang-r450784e
         id: cache-clang
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: clang
           key: aosp-clang-r450784e-v1
@@ -67,6 +67,13 @@ jobs:
           curl -fSL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android14-release/clang-r450784e.tar.gz" \
             | tar -xz -C clang
           clang/bin/clang --version
+
+      - name: Save AOSP clang-r450784e cache
+        if: steps.cache-clang.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: clang
+          key: aosp-clang-r450784e-v1
 
       - name: Download mkdtboimg.py
         run: |
