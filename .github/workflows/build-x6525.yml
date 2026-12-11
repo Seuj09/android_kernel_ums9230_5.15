@@ -1,0 +1,103 @@
+name: Build X6525 UMS9230 5.15 GKI
+
+on:
+  push:
+    branches:
+      - x6525-5.15
+  workflow_dispatch:
+    inputs:
+      lto:
+        description: "Clang LTO mode (thin recommended for CI)"
+        required: false
+        default: "thin"
+        type: choice
+        options:
+          - thin
+          - none
+          - full
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
+          df -h
+
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential cpio device-tree-compiler flex \
+            kmod libelf-dev libssl-dev lz4 python3 rsync xz-utils zstd
+
+      - name: Checkout kernel tree (common)
+        uses: actions/checkout@v4
+        with:
+          path: common
+          fetch-depth: 1
+
+      - name: Checkout companion Unisoc 5.15 modules
+        uses: actions/checkout@v4
+        with:
+          repository: Seuj09/android_kernel_modules_and_devicetree_realme_ums9230
+          ref: realme/ums9230_v_15.0
+          path: companion
+          fetch-depth: 1
+
+      - name: Link companion bsp/modules to workspace modules/
+        run: |
+          ln -sfn "$GITHUB_WORKSPACE/companion/bsp/modules" "$GITHUB_WORKSPACE/modules"
+          ls -la "$GITHUB_WORKSPACE/modules"
+
+      - name: Cache AOSP clang-r450784e
+        id: cache-clang
+        uses: actions/cache@v4
+        with:
+          path: clang
+          key: aosp-clang-r450784e-v1
+
+      - name: Download AOSP clang-r450784e
+        if: steps.cache-clang.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p clang
+          curl -fSL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android14-release/clang-r450784e.tar.gz" \
+            | tar -xz -C clang
+          clang/bin/clang --version
+
+      - name: Download mkdtboimg.py
+        run: |
+          mkdir -p tools
+          curl -fSL "https://android.googlesource.com/platform/system/libufdt/+archive/refs/heads/android13-release/utils/src.tar.gz" \
+            | tar -xz -C tools
+          ls -la tools/mkdtboimg.py
+
+      - name: Build X6525 5.15.178 GKI + DTBs + Vendor Modules
+        env:
+          ROOT_DIR: ${{ github.workspace }}
+          KERNEL_DIR: ${{ github.workspace }}/common
+          MODULES_DIR: ${{ github.workspace }}/modules
+          CLANG_DIR: ${{ github.workspace }}/clang
+          MKDTBOIMG: ${{ github.workspace }}/tools/mkdtboimg.py
+          LTO_MODE: ${{ github.event.inputs.lto || 'thin' }}
+        run: |
+          chmod +x common/scripts/build_x6525_515.sh
+          common/scripts/build_x6525_515.sh
+
+      - name: Publish build summary
+        if: always()
+        run: |
+          if [ -f dist/build-summary.txt ]; then
+            cat dist/build-summary.txt >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload X6525 5.15 artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: x6525-5.15-artifacts-${{ github.run_number }}
+          path: dist/
+          retention-days: 14
