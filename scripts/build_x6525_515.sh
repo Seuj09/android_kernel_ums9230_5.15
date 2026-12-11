@@ -96,8 +96,9 @@ scripts/config --file "$OUT_DIR/.config" \
 
 make "${MAKE_FLAGS[@]}" olddefconfig
 
-echo "=== [2/6] Building Image, Image.lz4, Image.gz, in-tree modules, and DTBs ==="
-make "${MAKE_FLAGS[@]}" -j"$JOBS" Image Image.lz4 Image.gz modules dtbs
+echo "=== [2/6] Building DTBs first (fail-fast) then Image, Image.lz4, Image.gz, and in-tree modules ==="
+make "${MAKE_FLAGS[@]}" -j"$JOBS" dtbs
+make "${MAKE_FLAGS[@]}" -j"$JOBS" Image Image.lz4 Image.gz modules
 
 KREL="$(make -s "${MAKE_FLAGS[@]}" kernelrelease)"
 echo "Built kernel release: $KREL"
