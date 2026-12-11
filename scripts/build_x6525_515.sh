@@ -172,14 +172,46 @@ EOF
   sed -i 's/^obj-\$(CONFIG_UNISOC_DISP) := sprd-drm.o/sprd-drm-y += x6525_odm_stubs.o\nobj-$(CONFIG_UNISOC_DISP) := sprd-drm.o/' "$DISPC_DIR/Kbuild"
 fi
 
-# 4b) Adapt omnivision_tcm for X6525 TD4160 panels + stock hdl_firmware_00/01.img + standalone hwinfo stub
+# 4b) Adapt omnivision_tcm for X6525 TD4160 panels + stock hdl_firmware_00/01.img + 16-bit 8x subpixel coords + hwinfo stub
 OVT_DIR="$MODULES_DIR/kernel5.15/touchscreen/odm/omnivision_tcm"
 if [ -d "$OVT_DIR" ] && [ ! -f "$OVT_DIR/x6525_hwinfo_stub.c" ]; then
-  sed -i 's/"lcd_td4160_cw_old_mipi_hd"/"lcd_td4160_hx_mipi_hdp_x6525"/g' "$OVT_DIR/omnivision_tcm_core.c"
-  sed -i 's/"lcd_td4160_cw_new_mipi_hd"/"lcd_td4160_txd_mipi_hdp_x6525"/g' "$OVT_DIR/omnivision_tcm_core.c"
+  # Stock X6525 /tran_touch: supplier-0 = TXD (hdl_firmware_00.img), supplier-1 = HX (hdl_firmware_01.img)
+  sed -i 's/"lcd_td4160_cw_old_mipi_hd"/"lcd_td4160_txd_mipi_hdp_x6525"/g' "$OVT_DIR/omnivision_tcm_core.c"
+  sed -i 's/"lcd_td4160_cw_new_mipi_hd"/"lcd_td4160_hx_mipi_hdp_x6525"/g' "$OVT_DIR/omnivision_tcm_core.c"
   sed -i 's/"hdl_firmware_0.img"/"hdl_firmware_00.img"/g' "$OVT_DIR/omnivision_tcm_zeroflash.c"
   sed -i 's/"hdl_firmware_1.img"/"hdl_firmware_01.img"/g' "$OVT_DIR/omnivision_tcm_zeroflash.c"
   sed -i 's/msleep(10000);/msleep(2000);/g' "$OVT_DIR/omnivision_tcm_zeroflash.c"
+  # X6525 TD4160 firmware runs at 8x subpixel resolution (max_x=5759 [13-bit], max_y=12895 [14-bit]).
+  # Realme's 12-bit report config truncates X/Y at 4095, causing bottom touches to wrap/clamp to upper screen!
+  python3 - "$OVT_DIR/omnivision_tcm_touch.c" <<'PYEOF'
+import sys
+p = sys.argv[1]
+s = open(p, "r").read()
+old = (
+    "\ttouch_hcd->out.buf[idx++] = TOUCH_OBJECT_N_X_POSITION;\n"
+    "\ttouch_hcd->out.buf[idx++] = 12;\n"
+    "\ttouch_hcd->out.buf[idx++] = TOUCH_OBJECT_N_Y_POSITION;\n"
+    "\ttouch_hcd->out.buf[idx++] = 12;\n"
+)
+new = (
+    "\ttouch_hcd->out.buf[idx++] = TOUCH_OBJECT_N_X_POSITION;\n"
+    "\ttouch_hcd->out.buf[idx++] = 16;\n"
+    "\ttouch_hcd->out.buf[idx++] = TOUCH_OBJECT_N_Y_POSITION;\n"
+    "\ttouch_hcd->out.buf[idx++] = 16;\n"
+)
+assert old in s, "Failed to find 12-bit X/Y report config in omnivision_tcm_touch.c"
+s = s.replace(old, new, 1)
+marker = "\tinput_set_abs_params(touch_hcd->input_dev,\n\t\t\tABS_MT_POSITION_X, 0, touch_hcd->max_x, 0, 0);\n"
+assert marker in s, "Failed to find input_set_abs_params in omnivision_tcm_touch.c"
+s = s.replace(
+    marker,
+    '\tpr_info("x6525 ovt_tcm: input params max_x=%u max_y=%u max_objects=%u\\n",\n'
+    '\t\ttouch_hcd->max_x, touch_hcd->max_y, touch_hcd->max_objects);\n' + marker,
+    1,
+)
+open(p, "w").write(s)
+print("Patched omnivision_tcm_touch.c: 16-bit X/Y report config + max_x/max_y log")
+PYEOF
   cat > "$OVT_DIR/x6525_hwinfo_stub.c" <<'EOF'
 // SPDX-License-Identifier: GPL-2.0-only
 #include <linux/hardware_info.h>
