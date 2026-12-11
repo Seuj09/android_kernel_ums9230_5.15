@@ -31,7 +31,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            bc bison build-essential ccache cpio device-tree-compiler dwarves flex \
+            bc bison build-essential ccache cpio device-tree-compiler dwarves erofs-utils flex \
             kmod libelf-dev libssl-dev lz4 python3 rsync xz-utils zstd
 
       - name: Checkout kernel tree (common)
@@ -122,7 +122,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ~/.ccache
-          key: x6525-ccache-${{ github.event.inputs.lto || 'thin' }}-${{ github.sha }}
+          key: x6525-ccache-${{ github.event.inputs.lto || 'thin' }}-${{ github.sha }}-${{ github.run_id }}
 
       - name: Publish build summary
         if: always()

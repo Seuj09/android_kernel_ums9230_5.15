@@ -71,7 +71,7 @@ MAKE_FLAGS=(
   "DTC_FLAGS=-@"
 )
 
-mkdir -p "$OUT_DIR" "$DIST_DIR"/{boot,dtb,dtbo,modules/all,modules/vendor_boot,modules/vendor_dlkm,logs}
+mkdir -p "$OUT_DIR" "$DIST_DIR"/{boot,dtb,dtbo,vendor_dlkm,modules/all,modules/vendor_boot,modules/vendor_dlkm,logs}
 
 echo "=== [1/6] Configuring kernel (gki_defconfig + sprd_gki_x6525.fragment, LTO=$LTO_MODE, CCACHE=$USE_CCACHE) ==="
 cd "$KERNEL_DIR"
@@ -285,20 +285,25 @@ for m in "${REQUIRED_EXT_MODULES[@]}"; do
   build_ext_mod "$m" 1
 done
 
-# Build Mali GPU (gpu/natt/mali) with its qogirl6 platform Kbuild variables
+# Build Mali GPU (gpu/natt/mali) with its qogirl6 platform Kbuild variables (real HW backend)
 echo "--- Building Mali GPU (kernel5.15/gpu/natt/mali) ---"
 MALI_DIR="$MODULES_DIR/kernel5.15/gpu/natt/mali"
 MALI_LOG="$DIST_DIR/logs/ext_gpu_natt_mali.log"
+rm -f "$MALI_DIR"/*.mod.c "$MALI_DIR"/*.mod.o "$MALI_DIR"/*.mod \
+  "$MALI_DIR/hw_access/backend/mali_kbase_hw_access_model_linux.o"
 sed -i '/^    mali_power_gpu_work_period_trace.o \\$/d' "$MALI_DIR/Kbuild" || true
 if make "${MAKE_FLAGS[@]}" -j"$JOBS" \
   "M=$MALI_DIR" \
   "CONFIG_MALI_MIDGARD=m" \
+  "CONFIG_MALI_REAL_HW=y" \
+  "CONFIG_MALI_NO_MALI=n" \
+  "CONFIG_MALI_DEVFREQ=y" \
   "CONFIG_MALI_DUMP_KATOM=y" \
   "CONFIG_MALI_TRACE_POWER_GPU_WORK_PERIOD=y" \
   "CONFIG_MALI_PLATFORM_NAME=qogirl6" \
   "CONFIG_MALI_BOARD_PLATFORM=ums9230" \
   "CONFIG_TARGET_BOARD=ums9230_x6525" \
-  "EXTRA_CFLAGS=-DCONFIG_MALI_DUMP_KATOM=1 -DCONFIG_MALI_TRACE_POWER_GPU_WORK_PERIOD=1" \
+  "EXTRA_CFLAGS=-DCONFIG_MALI_REAL_HW=1 -DCONFIG_MALI_DEVFREQ=1 -DCONFIG_MALI_DUMP_KATOM=1 -DCONFIG_MALI_TRACE_POWER_GPU_WORK_PERIOD=1" \
   "KBUILD_EXTRA_SYMBOLS=$EXTRA_SYMVERS" \
   modules >"$MALI_LOG" 2>&1; then
   make "${MAKE_FLAGS[@]}" "M=$MALI_DIR" \
@@ -332,99 +337,353 @@ if [ "${#FAILED_OPT[@]}" -gt 0 ]; then
   done
 fi
 
-echo "=== [5/6] Packaging DTBO images and module partitions ==="
+echo "=== [5/6] Packaging DTB/DTBO images (stock slot B header parity) & verified module partitions ==="
+BASE_DTB="$DIST_DIR/dtb/ums9230-base.dtb"
 DTBO_FILE="$DIST_DIR/dtbo/ums9230-x6525-overlay.dtbo"
 if [ -f "$MKDTBOIMG" ]; then
+  # Stock vendor_boot_b wraps base DTB in a 1-entry mkdtboimg table (magic=0xd7b7ab1e, id=0, rev=0, page_size=2048)
+  python3 "$MKDTBOIMG" create "$DIST_DIR/dtb/dtb-vendor_boot.img" \
+    --page_size=2048 \
+    "$BASE_DTB" --id=0x0 --rev=0x0
+  # Single-entry X6525 DTBO with stock board_id=0x00001900
   python3 "$MKDTBOIMG" create "$DIST_DIR/dtbo/dtbo-single.img" \
     --page_size=2048 \
-    "$DTBO_FILE" --id=0x110000 --rev=0x0
-  # Multi-slot DTBO (indices 0..19) so U-Boot loads X6525 whether it picks idx=0 or stock idx=18
+    "$DTBO_FILE" --id=0x00001900 --rev=0x0
+  # Multi-slot DTBO (21 entries: indices 0..20) matching stock dtbo_b.img entry[18] (id=0x1900, rev=0, custom=0)
   MULTI_ARGS=()
-  for idx in $(seq 0 19); do
-    MULTI_ARGS+=("$DTBO_FILE" "--id=0x110000" "--rev=0x0" "--custom0=$idx")
+  for idx in $(seq 0 20); do
+    MULTI_ARGS+=("$DTBO_FILE" "--id=0x00001900" "--rev=0x0")
   done
   python3 "$MKDTBOIMG" create "$DIST_DIR/dtbo/dtbo-x6525-multi.img" \
     --page_size=2048 \
     "${MULTI_ARGS[@]}"
 fi
 
-# Collect all built .ko files flat into dist/modules/all
+# Collect all built .ko files flat into dist/modules/all and cleanly strip debug sections
+rm -f "$DIST_DIR/modules/all"/*.ko "$DIST_DIR/modules/vendor_boot"/* "$DIST_DIR/modules/vendor_dlkm"/*
 find "$STAGING_DIR/lib/modules/$KREL" -name '*.ko' -exec cp -f {} "$DIST_DIR/modules/all/" \;
 find "$MODULES_DIR" -name '*.ko' -exec cp -f {} "$DIST_DIR/modules/all/" \;
-
-# Organize first-stage vendor_boot modules (critical for mounting super/userdata, display, touch, USB/ADB)
-VENDOR_BOOT_PATTERNS=(
-  sprd_wdt_fiq sprd_sip_svc sprd_systimer sprd_time_sync sprd_time_sync_cp
-  clk-sprd ums9230-clk spi-sprd-adi sprd-sc27xx-spi rtc-sc27xx
-  sc2730-regulator sprd_soc_id rpmb sprd_hwspinlock
-  nvmem-sc27xx-efuse nvmem_sprd_cache_efuse nvmem_sprd_efuse
-  i2c-sprd i2c-sprd-hw-v2 sprd-cpufreq-v2 sprd-cpufreq-public
-  sprd_7sreset sprd_manufacturer_model
-  trusty trusty-pm trusty-log trusty-irq trusty-ipc trusty-virtio sprd_shm
-  gpio-eic-sprd gpio-sprd gpio-pmic-eic-sprd
-  sdhci-sprd mmc_hsq mmc_swcq
-  sprd_pmic_syscon sprd_pdbg sprd_power_stat
-  unisoc-mailbox sprd-sipc-virt-bus sipc-core spipe spool sipx seth
-  sprd_modem_loader sprd_iq slog_bridge sbuf_bridge sblock_bridge
-  pinctrl-sprd pinctrl-sprd-qogirl6 spi-sprd pwm-sprd
-  sc27xx_adc sc27xx-poweroff sc27xx-vibra
-  sprd_usbpinmux_qogirl6 sprd-bc1p2 phy-sprd-commonphy phy-sprd-qogirl6
-  sc27xx_typec sprd_tcpm sc27xx_pd musb_hdrc musb_sprd usb_f_vser
-  sprd-dma virt-dma unisoc-iommu sprd-dmabuf
-  apsys-dvfs sprd-gsp sprd-drm sprd_bl
-  omnivision_tcm-modules
-  sprd_battery_info sprd-charger-manager sc27xx_fuel_gauge aw32257_charger
-  zram zsmalloc
-)
-
-declare -A VB_SET
-for pat in "${VENDOR_BOOT_PATTERNS[@]}"; do
-  for f in "$DIST_DIR/modules/all/${pat}.ko" "$DIST_DIR/modules/all/${pat//-/_}.ko" "$DIST_DIR/modules/all/${pat//_/-}.ko"; do
-    if [ -f "$f" ]; then
-      base="$(basename "$f")"
-      cp -f "$f" "$DIST_DIR/modules/vendor_boot/$base"
-      VB_SET["$base"]=1
-    fi
-  done
+for ko in "$DIST_DIR/modules/all"/*.ko; do
+  [ -f "$ko" ] && llvm-strip --strip-debug "$ko" || true
 done
 
-for f in "$DIST_DIR/modules/all"/*.ko; do
-  [ -f "$f" ] || continue
-  base="$(basename "$f")"
-  if [ -z "${VB_SET[$base]+x}" ]; then
-    cp -f "$f" "$DIST_DIR/modules/vendor_dlkm/$base"
+# Drop duplicate in-tree WCN/GNSS modules when external unisoc_* counterparts exist
+if [ -f "$DIST_DIR/modules/all/unisoc_wcn_bsp.ko" ]; then
+  rm -f "$DIST_DIR/modules/all/wcn_bsp.ko" \
+        "$DIST_DIR/modules/all/gnss_common_ctl_all.ko" \
+        "$DIST_DIR/modules/all/gnss_dbg.ko" \
+        "$DIST_DIR/modules/all/gnss_pmnotify_ctl.ko"
+fi
+
+# Partition modules into vendor_boot (with automatic transitive dependency closure) and vendor_dlkm,
+# topologically sort all modules.load* files, generate depmod metadata with exact stock path prefixes,
+# and run a strict self-verification gate before exiting.
+export DIST_DIR OUT_DIR KREL
+python3 - <<'PYEOF'
+import os, shutil, struct, subprocess, collections, sys
+
+dist = os.environ["DIST_DIR"]
+out_dir = os.environ["OUT_DIR"]
+krel = os.environ["KREL"]
+
+all_dir = f"{dist}/modules/all"
+vb_dir = f"{dist}/modules/vendor_boot"
+vd_dir = f"{dist}/modules/vendor_dlkm"
+
+all_mods = sorted(f for f in os.listdir(all_dir) if f.endswith(".ko"))
+assert all_mods, "No .ko modules found in dist/modules/all!"
+
+name_to_file = {f[:-3].replace("-", "_"): f for f in all_mods}
+mod_deps = {}
+vermagics = set()
+
+for f in all_mods:
+    out = subprocess.check_output(["modinfo", f"{all_dir}/{f}"], text=True, stderr=subprocess.DEVNULL)
+    deps = []
+    vm = None
+    for line in out.splitlines():
+        if line.startswith("vermagic:"):
+            vm = line.split(":", 1)[1].strip()
+        elif line.startswith("depends:"):
+            raw = line.split(":", 1)[1].strip()
+            if raw:
+                deps = [d.strip() for d in raw.split(",") if d.strip()]
+    mod_deps[f] = deps
+    vermagics.add(vm)
+
+assert len(vermagics) == 1, f"Multiple vermagics found: {vermagics}"
+
+# First-stage + recovery seed patterns (exact X6525 stock + 5.15 renamed equivalents)
+vb_seeds = [
+    "sysdump", "unisoc-sched", "unisoc_mm_emem", "unisoc_mm_reclaim",
+    "sprd_wdt_fiq", "sprd_sip_svc", "sprd_systimer", "sprd_time_sync", "sprd_time_sync_cp",
+    "clk-sprd", "ums9230-clk",
+    "spi-sprd-adi", "sprd-pmic-spi", "sprd-sc27xx-spi", "rtc-sc27xx",
+    "sc2730-regulator", "sprd_soc_id", "rpmb", "sprd_hwspinlock",
+    "nvmem-sc27xx-efuse", "nvmem_sprd_cache_efuse", "nvmem_sprd_efuse",
+    "i2c-sprd", "i2c-sprd-hw", "i2c-sprd-hw-v2",
+    "sprd-cpufreq-v2", "sprd-cpufreq-public", "sprd_7sreset", "sprd_uid",
+    "trusty", "trusty-pm", "trusty-log", "trusty-irq", "trusty-ipc", "trusty-virtio", "sprd_shm",
+    "gpio-eic-sprd", "gpio-sprd", "gpio-pmic-eic-sprd",
+    "mmc_hsq", "mmc_swcq", "sdhci-sprd",
+    "sprd_pmic_syscon", "sprd_pmic_wdt", "sprd_pdbg", "sprd_power_manager",
+    "unisoc-mailbox", "sprd-sipc-virt-bus", "sipc-core", "spipe", "spool", "sipx", "seth",
+    "sprd_modem_loader", "usb_f_vser", "sprd_iq", "slog_bridge", "sbuf_bridge", "sblock_bridge",
+    "pinctrl-sprd", "pinctrl-sprd-qogirl6", "spi-sprd", "pwm-sprd",
+    "sc27xx_adc", "sc27xx-poweroff", "sc27xx-vibra",
+    "extcon-usb-gpio", "sprd_usbpinmux", "sprd-bc1p2", "phy-sprd-commonphy", "phy-sprd-qogirl6",
+    "sprd_tcpm", "sc27xx_typec", "sc27xx_pd", "musb_hdrc", "musb_sprd",
+    "sprd-dma", "unisoc-iommu", "ion_ipc_trusty", "sprd-dmabuf", "cma_heap", "system_heap",
+    "apsys-dvfs", "sprd-gsp", "sprd-drm",
+    "omnivision_tcm-modules",
+    "sprd_battery_info", "sc27xx_fuel_gauge", "aw32257_charger", "sprd-charger-manager",
+    "zsmalloc", "zram",
+]
+
+# Resolve seed filenames
+vb_set = set()
+seed_order = []
+for pat in vb_seeds:
+    f = name_to_file.get(pat.replace("-", "_"))
+    if f and f not in vb_set:
+        vb_set.add(f)
+        seed_order.append(f)
+
+# Transitive closure for vendor_boot
+changed = True
+while changed:
+    changed = False
+    for f in list(vb_set):
+        for dep in mod_deps[f]:
+            df = name_to_file.get(dep.replace("-", "_"))
+            assert df is not None, f"CRITICAL: {f} depends on missing module {dep}!"
+            if df not in vb_set:
+                vb_set.add(df)
+                seed_order.append(df)
+                changed = True
+
+vd_set = set(all_mods) - vb_set
+
+for f in sorted(vb_set):
+    shutil.copy2(f"{all_dir}/{f}", f"{vb_dir}/{f}")
+for f in sorted(vd_set):
+    shutil.copy2(f"{all_dir}/{f}", f"{vd_dir}/{f}")
+
+def topo_sort(mods, preloaded=set(), pref_order=None):
+    mods = set(mods)
+    pref_idx = {m: i for i, m in enumerate(pref_order or [])}
+    indeg = {m: 0 for m in mods}
+    adj = collections.defaultdict(list)
+    for m in mods:
+        for dep in mod_deps[m]:
+            df = name_to_file.get(dep.replace("-", "_"))
+            assert df is not None, f"Missing dep {dep} for {m}"
+            if df in preloaded:
+                continue
+            assert df in mods, f"Cross-partition dep violation: {m} needs {df}"
+            adj[df].append(m)
+            indeg[m] += 1
+    ready = sorted([m for m, d in indeg.items() if d == 0], key=lambda x: (pref_idx.get(x, 10**6), x))
+    result = []
+    while ready:
+        cur = ready.pop(0)
+        result.append(cur)
+        for nxt in adj[cur]:
+            indeg[nxt] -= 1
+            if indeg[nxt] == 0:
+                ready.append(nxt)
+                ready.sort(key=lambda x: (pref_idx.get(x, 10**6), x))
+    assert len(result) == len(mods), f"Dependency cycle detected among: {sorted(mods - set(result))}"
+    return result
+
+vb_load = topo_sort(vb_set, preloaded=set(), pref_order=seed_order)
+vd_load = topo_sort(vd_set, preloaded=vb_set)
+
+# Offline charger & cali load subsets for vendor_dlkm (strictly closed & topo-sorted)
+def closed_subset(seeds, pool):
+    s = {name_to_file[p.replace("-", "_")] for p in seeds if name_to_file.get(p.replace("-", "_")) in pool}
+    ch = True
+    while ch:
+        ch = False
+        for m in list(s):
+            for dep in mod_deps[m]:
+                df = name_to_file.get(dep.replace("-", "_"))
+                if df in pool and df not in s:
+                    s.add(df); ch = True
+    return topo_sort(s, preloaded=vb_set)
+
+charger_load = closed_subset([
+    "leds-sc27xx-bltc", "ledtrig-pattern", "sc27xx_tsensor_thermal",
+    "sprd_thermal", "sprd_thermal_ctl", "thermal-generic-adc",
+    "sprd_cpu_cooling", "sprd_map", "trusty-tui"
+], vd_set)
+
+cali_load = closed_subset([
+    "leds-sc27xx-bltc", "sc27xx_tsensor_thermal", "sprd_thermal",
+    "unisoc_wcn_bsp", "sprd_wlan_combo", "sprdbt_tty", "sprd_fm",
+    "unisoc_gnss_common_ctl_all", "sprd_audio_usb_offload"
+], vd_set)
+
+def write_list(path, items):
+    with open(path, "w") as fp:
+        for it in items:
+            fp.write(it + "\n")
+
+write_list(f"{vb_dir}/modules.load", vb_load)
+write_list(f"{vb_dir}/modules.load.recovery", vb_load)
+write_list(f"{vd_dir}/modules.load", vd_load)
+write_list(f"{vd_dir}/modules.load.charger", charger_load)
+write_list(f"{vd_dir}/modules.load.cali", cali_load)
+
+# Stock init.insmod.cfg used by /vendor/bin/init.insmod.sh
+with open(f"{vd_dir}/init.insmod.cfg", "w") as fp:
+    fp.write("modprobe|*\nsetprop|vendor.all.modules.ready\n")
+
+# Generate modules.dep directly from verified modinfo graph with exact stock prefixes:
+#   vendor_boot -> /lib/modules/<name>.ko:
+#   vendor_dlkm -> /vendor/lib/modules/<name>.ko:
+# and run depmod for modules.alias / modules.softdep.
+def write_depmod_meta(target_dir, prefix, pool, preloaded=set()):
+    # Compute full transitive deps inside pool in reverse-topo order (standard depmod format)
+    order = topo_sort(pool, preloaded=preloaded)
+    pos_map = {m: i for i, m in enumerate(order)}
+    with open(f"{target_dir}/modules.dep", "w") as fp:
+        for m in sorted(pool):
+            seen = set()
+            stack = list(mod_deps[m])
+            while stack:
+                d = stack.pop()
+                df = name_to_file.get(d.replace("-", "_"))
+                if df and df in pool and df not in seen:
+                    seen.add(df)
+                    stack.extend(mod_deps[df])
+            ordered_deps = sorted(seen, key=lambda x: -pos_map[x])
+            if ordered_deps:
+                rhs = " ".join(f"{prefix}/{d}" for d in ordered_deps)
+                fp.write(f"{prefix}/{m}: {rhs}\n")
+            else:
+                fp.write(f"{prefix}/{m}:\n")
+
+    tmp_root = f"{out_dir}/depmod_tmp"
+    shutil.rmtree(tmp_root, ignore_errors=True)
+    mod_root = f"{tmp_root}/lib/modules/{krel}"
+    os.makedirs(mod_root, exist_ok=True)
+    for f in pool:
+        shutil.copy2(f"{target_dir}/{f}", f"{mod_root}/{f}")
+    for meta in ("modules.order", "modules.builtin"):
+        src = f"{out_dir}/{meta}"
+        if os.path.exists(src):
+            shutil.copy2(src, f"{mod_root}/{meta}")
+    subprocess.run(["depmod", "-b", tmp_root, krel], check=False)
+    for meta in ("modules.alias", "modules.softdep"):
+        src = f"{mod_root}/{meta}"
+        if os.path.exists(src):
+            shutil.copy2(src, f"{target_dir}/{meta}")
+
+write_depmod_meta(vb_dir, "/lib/modules", vb_set, preloaded=set())
+write_depmod_meta(vd_dir, "/vendor/lib/modules", vd_set, preloaded=vb_set)
+
+# ==========================================================
+# STRICT CI SELF-VERIFICATION GATE (FAIL-FAST ON ANY BUG!)
+# ==========================================================
+print("=== Running CI Binary & Dependency Self-Verification Gate ===")
+
+# 1. Kernel ARM64 magic
+img_hdr = open(f"{dist}/boot/Image", "rb").read(64)
+magic = struct.unpack("<I", img_hdr[56:60])[0]
+assert magic == 0x644d5241, f"Bad Image magic 0x{magic:08x}"
+
+# 2. DTB & DTBO table headers + 100% overlay __fixups__ check
+def parse_fdt_node(data, node_name):
+    m, _, off_s, off_str, _, _, _, _, _, sz_s = struct.unpack(">10I", data[:40])
+    assert m == 0xd00dfeed
+    pos, end, stack, props = off_s, off_s + sz_s, [], {}
+    while pos < end:
+        tok = struct.unpack(">I", data[pos:pos+4])[0]; pos += 4
+        if tok == 1:
+            z = data.index(b"\x00", pos); stack.append(data[pos:z].decode("ascii", "ignore")); pos = (z + 4) & ~3
+        elif tok == 2:
+            if stack: stack.pop()
+        elif tok == 3:
+            plen, noff = struct.unpack(">II", data[pos:pos+8]); pos += 8
+            pval = data[pos:pos+plen]; pos = (pos + plen + 3) & ~3
+            nz = data.index(b"\x00", off_str + noff)
+            pname = data[off_str + noff:nz].decode("ascii", "ignore")
+            if stack and stack[-1] == node_name: props[pname] = pval
+        elif tok == 9: break
+    return props
+
+base_syms = parse_fdt_node(open(f"{dist}/dtb/ums9230-base.dtb", "rb").read(), "__symbols__")
+ovl_fixups = parse_fdt_node(open(f"{dist}/dtbo/ums9230-x6525-overlay.dtbo", "rb").read(), "__fixups__")
+missing_fx = sorted(set(ovl_fixups) - set(base_syms))
+assert not missing_fx, f"Overlay __fixups__ missing in base DTB: {missing_fx}"
+
+# Check wrapped vendor_boot DTB & 21-entry DTBO table
+for path, exp_cnt, exp_id in [
+    (f"{dist}/dtb/dtb-vendor_boot.img", 1, 0x0),
+    (f"{dist}/dtbo/dtbo-x6525-multi.img", 21, 0x00001900),
+]:
+    if os.path.exists(path):
+        b = open(path, "rb").read()
+        m, tsz, hsz, esz, ecnt, eoff, pgsz, ver = struct.unpack(">8I", b[:32])
+        assert m == 0xd7b7ab1e and ecnt == exp_cnt and pgsz == 2048 and ver == 0, f"Bad DT table {path}"
+        idx = 18 if ecnt > 18 else 0
+        _, fo, eid, erev, c0, c1, c2, c3 = struct.unpack(">8I", b[eoff+idx*esz:eoff+idx*esz+32])
+        assert eid == exp_id and erev == 0 and (c0, c1, c2, c3) == (0, 0, 0, 0), f"Bad entry[{idx}] in {path}"
+        assert struct.unpack(">I", b[fo:fo+4])[0] == 0xd00dfeed, f"Bad FDT magic in {path}"
+
+# 3. Verify 0 duplicate WCN/GNSS modules
+assert not os.path.exists(f"{all_dir}/wcn_bsp.ko"), "Duplicate wcn_bsp.ko still present!"
+
+# 4. Verify critical boot modules are in vendor_boot
+for req in ("sprd-pmic-spi.ko", "sc2730-regulator.ko", "sdhci-sprd.ko", "sysdump.ko", "sprd_usbpinmux.ko", "extcon-usb-gpio.ko", "sprd_power_manager.ko", "sprd-drm.ko", "unisoc_mm_reclaim.ko", "musb_sprd.ko"):
+    assert req in vb_set, f"CRITICAL: {req} missing from vendor_boot!"
+
+# 5. Verify topological order on all 5 load files
+def verify_order(path, pool, preloaded):
+    loaded = set(preloaded)
+    for line in open(path):
+        f = line.strip()
+        if not f: continue
+        assert f in pool, f"{f} in {path} not in target dir!"
+        for dep in mod_deps[f]:
+            df = name_to_file[dep.replace("-", "_")]
+            assert df in loaded, f"ORDER BUG in {path}: {f} before {df}"
+        loaded.add(f)
+
+verify_order(f"{vb_dir}/modules.load", vb_set, set())
+verify_order(f"{vb_dir}/modules.load.recovery", vb_set, set())
+verify_order(f"{vd_dir}/modules.load", vd_set, vb_set)
+verify_order(f"{vd_dir}/modules.load.charger", vd_set, vb_set)
+verify_order(f"{vd_dir}/modules.load.cali", vd_set, vb_set)
+
+# 6. Verify modules.dep prefixes and completeness
+vb_dep_lines = [l for l in open(f"{vb_dir}/modules.dep") if l.strip()]
+vd_dep_lines = [l for l in open(f"{vd_dir}/modules.dep") if l.strip()]
+assert len(vb_dep_lines) == len(vb_set), f"vendor_boot modules.dep count mismatch: {len(vb_dep_lines)} != {len(vb_set)}"
+assert len(vd_dep_lines) == len(vd_set), f"vendor_dlkm modules.dep count mismatch: {len(vd_dep_lines)} != {len(vd_set)}"
+for l in vb_dep_lines:
+    assert l.startswith("/lib/modules/"), f"Bad vendor_boot dep prefix: {l}"
+for l in vd_dep_lines:
+    assert l.startswith("/vendor/lib/modules/"), f"Bad vendor_dlkm dep prefix: {l}"
+
+print(f"PASS! All verification checks succeeded: {len(all_mods)} modules (vendor_boot={len(vb_set)}, vendor_dlkm={len(vd_set)}), 0 dep/order bugs, {len(ovl_fixups)}/{len(ovl_fixups)} DT fixups OK!")
+PYEOF
+
+# Build ready-to-flash EROFS vendor_dlkm.img (matching stock /dev/block/dm-6 EROFS LZ4)
+if command -v mkfs.erofs >/dev/null 2>&1; then
+  VD_IMG_ROOT="$OUT_DIR/vendor_dlkm_root"
+  rm -rf "$VD_IMG_ROOT"
+  mkdir -p "$VD_IMG_ROOT/lib/modules"
+  cp -a "$DIST_DIR/modules/vendor_dlkm/." "$VD_IMG_ROOT/lib/modules/"
+  mkfs.erofs -zlz4hc -T 0 "$DIST_DIR/vendor_dlkm/vendor_dlkm.img" "$VD_IMG_ROOT" \
+    || mkfs.erofs -zlz4 -T 0 "$DIST_DIR/vendor_dlkm/vendor_dlkm.img" "$VD_IMG_ROOT"
+  VD_SZ=$(stat -c%s "$DIST_DIR/vendor_dlkm/vendor_dlkm.img")
+  echo "Built EROFS vendor_dlkm.img: $VD_SZ bytes (stock vendor_dlkm_b partition = 9555968 bytes)"
+  if [ "$VD_SZ" -gt 9555968 ]; then
+    echo "WARNING: vendor_dlkm.img ($VD_SZ) exceeds stock vendor_dlkm_b size (9555968)!"
   fi
-done
-
-# Generate modules.load + depmod metadata for vendor_boot and vendor_dlkm
-: > "$DIST_DIR/modules/vendor_boot/modules.load"
-for pat in "${VENDOR_BOOT_PATTERNS[@]}"; do
-  for cand in "${pat}.ko" "${pat//-/_}.ko" "${pat//_/-}.ko"; do
-    if [ -f "$DIST_DIR/modules/vendor_boot/$cand" ] && ! grep -qx "$cand" "$DIST_DIR/modules/vendor_boot/modules.load"; then
-      echo "$cand" >> "$DIST_DIR/modules/vendor_boot/modules.load"
-    fi
-  done
-done
-
-ls -1 "$DIST_DIR/modules/vendor_dlkm"/*.ko 2>/dev/null | xargs -r -n1 basename | sort > "$DIST_DIR/modules/vendor_dlkm/modules.load"
-
-gen_depmod() {
-  local target_dir="$1"
-  local tmp_root="$OUT_DIR/depmod_tmp"
-  rm -rf "$tmp_root"
-  mkdir -p "$tmp_root/lib/modules/$KREL"
-  cp -f "$target_dir"/*.ko "$tmp_root/lib/modules/$KREL/" 2>/dev/null || true
-  cp -f "$OUT_DIR/modules.order" "$OUT_DIR/modules.builtin" "$tmp_root/lib/modules/$KREL/" 2>/dev/null || true
-  depmod -b "$tmp_root" "$KREL" || true
-  for meta in modules.dep modules.alias modules.softdep; do
-    if [ -f "$tmp_root/lib/modules/$KREL/$meta" ]; then
-      sed 's|[^ ]*/||g' "$tmp_root/lib/modules/$KREL/$meta" > "$target_dir/$meta"
-    fi
-  done
-}
-
-gen_depmod "$DIST_DIR/modules/vendor_boot"
-gen_depmod "$DIST_DIR/modules/vendor_dlkm"
+fi
 
 echo "=== [6/6] Writing build summary ==="
 TOTAL_KO="$(ls -1 "$DIST_DIR/modules/all"/*.ko 2>/dev/null | wc -l)"
@@ -444,8 +703,8 @@ VERMAGIC="$( [ -n "$SAMPLE_KO" ] && modinfo -F vermagic "$SAMPLE_KO" 2>/dev/null
   echo "- **Failed/skipped optional external modules (${#FAILED_OPT[@]}):** ${FAILED_OPT[*]:-none}"
   echo ""
   echo "## Key Artifacts"
-  ls -lh "$DIST_DIR/boot" "$DIST_DIR/dtb" "$DIST_DIR/dtbo"
+  ls -lh "$DIST_DIR/boot" "$DIST_DIR/dtb" "$DIST_DIR/dtbo" "$DIST_DIR/vendor_dlkm"
 } | tee "$DIST_DIR/build-summary.txt"
 
-(cd "$DIST_DIR" && sha256sum boot/* dtb/* dtbo/* > SHA256SUMS.txt)
+(cd "$DIST_DIR" && sha256sum boot/* dtb/* dtbo/* vendor_dlkm/* 2>/dev/null > SHA256SUMS.txt || sha256sum boot/* dtb/* dtbo/* > SHA256SUMS.txt)
 echo "=== DONE ==="
