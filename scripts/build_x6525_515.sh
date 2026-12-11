@@ -618,6 +618,15 @@ ovl_fixups = parse_fdt_node(open(f"{dist}/dtbo/ums9230-x6525-overlay.dtbo", "rb"
 missing_fx = sorted(set(ovl_fixups) - set(base_syms))
 assert not missing_fx, f"Overlay __fixups__ missing in base DTB: {missing_fx}"
 
+# Real libfdt fdtoverlay merge verification (proves LK libfdt can merge cleanly!)
+if shutil.which("fdtoverlay"):
+    merged_dtb = f"{out_dir}/merged_verify.dtb"
+    subprocess.run(["fdtoverlay", "-i", f"{dist}/dtb/ums9230-base.dtb", "-o", merged_dtb, f"{dist}/dtbo/ums9230-x6525-overlay.dtbo"], check=True)
+    mb = open(merged_dtb, "rb").read()
+    assert b"androidboot.hardware=X6525" in mb, "Merged DTB missing androidboot.hardware=X6525!"
+    assert b"tkv-mem@b7200000" in mb, "Merged DTB missing tkv-mem@b7200000!"
+    print("  fdtoverlay merge test: PASS (androidboot.hardware=X6525 & tkv-mem@b7200000 verified)")
+
 # Check wrapped vendor_boot DTB & 21-entry DTBO table
 for path, exp_cnt, exp_id in [
     (f"{dist}/dtb/dtb-vendor_boot.img", 1, 0x0),
