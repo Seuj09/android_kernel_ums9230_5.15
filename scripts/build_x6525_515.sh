@@ -608,6 +608,155 @@ elif "default parameters apply (x6525)" not in s2:
 PYEOF
 fi
 
+# 4g) Restore 5.4 GSP DRM ioctl ABI (remove 5.15 char version[32] field/checks)
+# Stock X6525 5.4 /vendor/lib64/hw/gsp.unisoc.so passes 5.4 struct drm_gsp_capability (16B)
+# and struct drm_gsp_cfg_user (24B) without version[32]; 5.15 version checks fail capability
+# query with ret=-1 and cause android.hardware.graphics.composer@2.4-service SIGSEGV.
+GSP_DEV_C="$MODULES_DIR/kernel5.15/display/gsp/gsp_dev.c"
+SPRD_IOC32_C="$MODULES_DIR/kernel5.15/display/dispc/sprd_ioc32.c"
+if [ -f "$GSP_DEV_C" ] && [ -f "$SPRD_IOC32_C" ]; then
+  python3 - "$GSP_DEV_C" "$SPRD_IOC32_C" <<'PYEOF'
+import sys
+
+p_gsp, p_ioc32 = sys.argv[1], sys.argv[2]
+
+s = open(p_gsp, "r").read()
+if "x6525: 5.4 GSP ioctl ABI" not in s:
+    old_cap = (
+        '\tchar version[32];\n'
+        '\tint ret = -1;\n'
+        '\tstruct platform_device *pdev = NULL;\n'
+        '\tstruct gsp_dev *gsp = NULL;\n'
+        '\tstruct drm_gsp_capability *drm_capa = data;\n'
+        '\tstruct sprd_drm *priv = NULL;\n'
+        '\tstruct device *dev = NULL;\n'
+        '\tstruct gsp_capability *capa = NULL;\n'
+        '\tsize_t size;\n'
+        '\tsize_t gsp_id;\n\n'
+        '\tgsp_id = drm_capa->gsp_id;\n'
+        '\tpriv = drm_dev->dev_private;\n'
+        '\tsize = drm_capa->size;\n'
+        '\tstrcpy(version, drm_capa->version);\n\n'
+        '\tif (IS_ERR_OR_NULL(priv)) {\n'
+        '\t\tGSP_ERR("null priv\\n");\n'
+        '\t\treturn -1;\n'
+        '\t}\n\n'
+        '\tif (gsp_id != 0 && gsp_id != 1) {\n'
+        '\t\tGSP_DEV_ERR(dev, "get gsp_id exceed error\\n");\n'
+        '\t\treturn -1;\n'
+        '\t}\n\n'
+        '\tif(size == GSP_CAPA && strcmp("init", version) == 0){\n'
+        '\t\tGSP_DEV_DEBUG(dev, "frist get capality\\n");\n'
+        '\t} else if(size == LITE_R2P0_CAPA && strcmp(GSP_LITE_R2P0_NAME, version) == 0) {\n'
+        '\t\tGSP_DEV_DEBUG(dev, "board version is: %s\\n", version);\n'
+        '\t} else if(size == LITE_R3P0_CAPA && strcmp(GSP_LITE_R3P0_NAME, version) == 0) {\n'
+        '\t\tGSP_DEV_DEBUG(dev, "board version is: %s\\n", version);\n'
+        '\t} else if(size == LITE_R4P0_CAPA && strcmp(GSP_LITE_R4P0_NAME, version) == 0) {\n'
+        '\t\tGSP_DEV_DEBUG(dev, "board version is: %s\\n", version);\n'
+        '\t} else if(size == R6P0_CAPA && strcmp(GSP_R6P0_NAME, version) == 0) {\n'
+        '\t\tGSP_DEV_DEBUG(dev, "board version is: %s\\n", version);\n'
+        '\t} else if(size == R8P0_CAPA && strcmp(GSP_R8P0_NAME, version) == 0) {\n'
+        '\t\tGSP_DEV_DEBUG(dev, "board version is: %s\\n", version);\n'
+        '\t} else if(size == R9P0_CAPA && strcmp(GSP_R9P0_NAME, version) == 0) {\n'
+        '\t\tGSP_DEV_DEBUG(dev, "board version is: %s\\n", version);\n'
+        '\t} else {\n'
+        '\t\tGSP_DEV_ERR(dev, "get capability size or version exceed error\\n");\n'
+        '\t\treturn -1;\n'
+        '\t}'
+    )
+    new_cap = (
+        '\t/* x6525: 5.4 GSP ioctl ABI (no version[32] field) */\n'
+        '\tint ret = -1;\n'
+        '\tstruct platform_device *pdev = NULL;\n'
+        '\tstruct gsp_dev *gsp = NULL;\n'
+        '\tstruct drm_gsp_capability *drm_capa = data;\n'
+        '\tstruct sprd_drm *priv = NULL;\n'
+        '\tstruct device *dev = NULL;\n'
+        '\tstruct gsp_capability *capa = NULL;\n'
+        '\tsize_t size;\n'
+        '\tsize_t gsp_id;\n\n'
+        '\tgsp_id = drm_capa->gsp_id;\n'
+        '\tpriv = drm_dev->dev_private;\n'
+        '\tsize = drm_capa->size;\n\n'
+        '\tif (IS_ERR_OR_NULL(priv)) {\n'
+        '\t\tGSP_ERR("null priv\\n");\n'
+        '\t\treturn -1;\n'
+        '\t}\n\n'
+        '\tif (gsp_id != 0 && gsp_id != 1) {\n'
+        '\t\tGSP_DEV_ERR(dev, "get gsp_id exceed error\\n");\n'
+        '\t\treturn -1;\n'
+        '\t}\n\n'
+        '\tif (size < sizeof(*capa)) {\n'
+        '\t\tGSP_DEV_ERR(dev, "size: %zu less than request: %zu.\\n",\n'
+        '\t\t\tsize, sizeof(struct gsp_capability));\n'
+        '\t\treturn -1;\n'
+        '\t}'
+    )
+    assert old_cap in s, "Failed to find sprd_gsp_get_capability_ioctl block in gsp_dev.c"
+    s = s.replace(old_cap, new_cap, 1)
+
+    old_trig_decl = '\tchar version[32];\n\tint ret = -1;\n\tint cnt = 0;\n'
+    new_trig_decl = '\tint ret = -1;\n\tint cnt = 0;\n'
+    assert old_trig_decl in s, "Failed to find version decl in sprd_gsp_trigger_ioctl"
+    s = s.replace(old_trig_decl, new_trig_decl, 1)
+
+    old_trig_chk = (
+        '\tstart = ktime_get();\n'
+        '\tstrcpy(version, cmd->version);\n\n'
+        '\tGSP_DEV_DEBUG(dev, "async: %d, split: %d, cnt: %d, version: %s\\n",\n'
+        '\t\t\tasync, split, cnt, version);\n'
+        '\tif (cnt > GSP_MAX_IO_CNT(gsp) || cnt < 1) {\n'
+        '\t\tGSP_DEV_ERR(dev, "request error number kcfgs\\n");\n'
+        '\t\tret = -EINVAL;\n'
+        '\t\tgoto exit;\n'
+        '\t}\n\n'
+        '\tif(size == LITE_R2P0_CFG && strcmp(GSP_LITE_R2P0_NAME, version) == 0) {\n'
+        '\t\tGSP_DEV_DEBUG(dev, "board version is: %s\\n", version);\n'
+        '\t} else if(size == LITE_R3P0_CFG && strcmp(GSP_LITE_R3P0_NAME, version) == 0) {\n'
+        '\t\tGSP_DEV_DEBUG(dev, "board version is: %s\\n", version);\n'
+        '\t} else if(size == LITE_R4P0_CFG && strcmp(GSP_LITE_R4P0_NAME, version) == 0) {\n'
+        '\t\tGSP_DEV_DEBUG(dev, "board version is: %s\\n", version);\n'
+        '\t} else if(size == R6P0_CFG && strcmp(GSP_R6P0_NAME, version) == 0) {\n'
+        '\t\tGSP_DEV_DEBUG(dev, "board version is: %s\\n", version);\n'
+        '\t} else if(size == R8P0_CFG && strcmp(GSP_R8P0_NAME, version) == 0) {\n'
+        '\t\tGSP_DEV_DEBUG(dev, "board version is: %s\\n", version);\n'
+        '\t} else if(size == R9P0_CFG && strcmp(GSP_R9P0_NAME, version) == 0) {\n'
+        '\t\tGSP_DEV_DEBUG(dev, "board version is: %s\\n", version);\n'
+        '\t} else {\n'
+        '\t\tGSP_DEV_ERR(dev, "error parameters size is: %zu, version is: %s\\n", size, version);\n'
+        '\t\tret = -EINVAL;\n'
+        '\t\tgoto exit;\n'
+        '\t}'
+    )
+    new_trig_chk = (
+        '\tstart = ktime_get();\n\n'
+        '\tGSP_DEV_DEBUG(dev, "async: %d, split: %d, cnt: %d\\n",\n'
+        '\t\t\tasync, split, cnt);\n'
+        '\tif (cnt > GSP_MAX_IO_CNT(gsp) || cnt < 1) {\n'
+        '\t\tGSP_DEV_ERR(dev, "request error number kcfgs\\n");\n'
+        '\t\tret = -EINVAL;\n'
+        '\t\tgoto exit;\n'
+        '\t}\n\n'
+        '\tif (size < sizeof(struct gsp_cfg)) {\n'
+        '\t\tGSP_DEV_ERR(dev, "error base cfg size: %zu\\n", size);\n'
+        '\t\tret = -EINVAL;\n'
+        '\t\tgoto exit;\n'
+        '\t}'
+    )
+    assert old_trig_chk in s, "Failed to find sprd_gsp_trigger_ioctl version check in gsp_dev.c"
+    s = s.replace(old_trig_chk, new_trig_chk, 1)
+    open(p_gsp, "w").write(s)
+    print("Patched gsp_dev.c: restored 5.4 GSP ioctl ABI (no version[32])")
+
+s32 = open(p_ioc32, "r").read()
+if "char version[32];" in s32:
+    s32 = s32.replace("\tchar version[32];\n", "")
+    s32 = s32.replace("\tstrcpy(getparam.version, getparam32.version);\n", "")
+    open(p_ioc32, "w").write(s32)
+    print("Patched sprd_ioc32.c: restored 5.4 32-bit GSP ioctl ABI")
+PYEOF
+fi
+
 REQUIRED_EXT_MODULES=(
   "kernel5.15/dmabufheap"
   "kernel5.15/display/gsp"

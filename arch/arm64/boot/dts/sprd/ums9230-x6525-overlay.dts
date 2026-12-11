@@ -149,6 +149,20 @@
 	status = "okay";
 };
 
+&pmic_pd {
+	status = "okay";
+
+	connector {
+		compatible = "usb-c-connector";
+		label = "USB-C";
+		power-role = "dual";
+		try-power-role = "sink";
+		source-pdos = <0x04019028>;
+		sink-pdos = <0x0401912c 0xc0dc213c>;
+		op-sink-microwatt = <10000000>;
+	};
+};
+
 &pmic_fgu {
 	monitored-battery = <&bat>;
 	sprd,calib-resistance-micro-ohms = <10000>;
