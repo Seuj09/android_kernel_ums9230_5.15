@@ -174,7 +174,11 @@ struct sprd_glue {
 	enum musb_vbus_id_status	id_state;
 	enum musb_drd_state		drd_state;
 	enum usb_chg_detect_state	chg_state;
+#ifdef OPLUS_FEATURE_CHG_BASIC
 	enum power_supply_type chg_type;
+#else
+	enum usb_charger_type chg_type;
+#endif
 	int				wait_chg_detect_count;
 	int				retry_chg_detect_count;
 	int				start_host_retry_count;
@@ -1619,6 +1623,9 @@ static int musb_sprd_otg_start_host(struct sprd_glue *glue, int on)
 static void musb_sprd_chg_detect_work(struct work_struct *work)
 {
 	struct sprd_glue *glue = container_of(work, struct sprd_glue, chg_detect_work.work);
+#ifndef OPLUS_FEATURE_CHG_BASIC
+	struct usb_phy *usb_phy = glue->xceiv;
+#endif
 	unsigned long delay = 0;
 	bool rework = false;
 
@@ -1656,7 +1663,7 @@ static void musb_sprd_chg_detect_work(struct work_struct *work)
 			break;
 		}
 		glue->chg_state = USB_CHG_STATE_DETECTED;
-#endif
+#else
         glue->chg_type = oplus_get_charger_type_sprd();
 
         if (!glue->vbus_active) {
@@ -1673,6 +1680,7 @@ static void musb_sprd_chg_detect_work(struct work_struct *work)
             break;
         }
         glue->chg_state = USB_CHG_STATE_DETECTED;
+#endif
 		fallthrough;
 	case USB_CHG_STATE_DETECTED:
 		dev_info(glue->dev, "charger = %d\n", glue->chg_type);
@@ -1696,7 +1704,7 @@ static void musb_sprd_chg_detect_work(struct work_struct *work)
 			glue->xceiv->last_event = USB_EVENT_CHARGER;
 			glue->charging_mode = true;
 		}
-#endif
+#else
         if (glue->chg_type == POWER_SUPPLY_TYPE_USB || glue->chg_type == POWER_SUPPLY_TYPE_USB_CDP) {
             dev_info(glue->dev, "charge detect finished with %d\n", glue->chg_type);
             glue->xceiv->last_event = USB_EVENT_ENUMERATED;
@@ -1706,6 +1714,7 @@ static void musb_sprd_chg_detect_work(struct work_struct *work)
             glue->xceiv->last_event = USB_EVENT_CHARGER;
             glue->charging_mode = true;
         }
+#endif
 		break;
 #ifndef OPLUS_FEATURE_CHG_BASIC
 	case USB_CHG_STATE_RETRY_DETECT:
@@ -2281,7 +2290,7 @@ static int musb_sprd_probe(struct platform_device *pdev)
 	pinfo.num_res = pdev->num_resources;
 	pinfo.data = &pdata;
 	pinfo.size_data = sizeof(pdata);
-	pinfo.dma_mask = DMA_BIT_MASK(BITS_PER_LONG);
+	pinfo.dma_mask = (u64)~0ULL;
 
 	if (of_property_read_bool(node, "multipoint")) {
 		if (glue->use_singlefifo)
