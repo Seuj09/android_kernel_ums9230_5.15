@@ -286,7 +286,7 @@ VENDOR_BOOT_PATTERNS=(
   sc27xx_typec sprd_tcpm sc27xx_pd musb_hdrc musb_sprd usb_f_vser
   sprd-dma virt-dma unisoc-iommu sprd-dmabuf
   apsys-dvfs sprd-gsp sprd-drm sprd_bl
-  sprd_battery_info sc27xx_fuel_gauge sprd-charger-manager
+  sprd_battery_info sprd-charger-manager sc27xx_fuel_gauge aw32257_charger
   zram zsmalloc
 )
 
