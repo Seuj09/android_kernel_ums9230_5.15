@@ -149,6 +149,22 @@
 	status = "okay";
 };
 
+&pmic_fgu {
+	monitored-battery = <&bat>;
+	sprd,calib-resistance-micro-ohms = <10000>;
+	sprd,comp-resistance-mohm = <20>;
+	fgu-capacity-track;
+	phys = <&hsphy>;
+	sprd,capacity-sleep-calibration;
+	sprd,capacity-boot-calibration;
+	sprd,capacity-charge-cycle;
+	sprd,basp;
+	sprd,relax-current-threshold = <30>;
+	sprd,relax-counter-threshold = <580>;
+	io-channels = <&pmic_adc 4>, <&pmic_adc 14>;
+	io-channel-names = "bat-temp", "charge-vol";
+};
+
 &cm {
 	compatible = "charger-manager";
 	cm-name = "battery";
