@@ -7,6 +7,10 @@
  *  - Display panels: lcd_td4160_hx_mipi_hdp_x6525, lcd_td4160_txd_mipi_hdp_x6525,
  *    lcd_ft8057s_dpt_mipi_hdp_x6525 (MIPI DCS oled-backlight, no PWM backlight)
  *  - Panel GPIOs: avdd=GPIO54, avee=GPIO55, reset=GPIO50
+ *  - Touchscreen: SPI3 TD4160 (irq=eic_async 16, reset=ap_gpio 145)
+ *  - Charger & Battery: I2C3 AW32257@6a (chg-pd=GPIO115, otg-vbus) + 4950mAh 4.40V battery
+ *  - USB: extcon=<&extcon_gpio &pmic_typec>, vbus-supply=<&vddvbus_aw32257>
+ *  - Fingerprint: silead & goodix nodes (irq=eic_async 29, reset=ap_gpio 169)
  *  - Reserved memory: logobuffer@9e000000 (0xab0000), audiodsp@89000000 (0x600000)
  *  - eMMC (sdio3 / 201d0000.sdio) phy-delay-mmc-ddr52 tuning
  */
@@ -24,8 +28,7 @@
 #include "lcd/lcd_td4160_txd_mipi_hdp_x6525.dtsi"
 #include "lcd/lcd_ft8057s_dpt_mipi_hdp_x6525.dtsi"
 #include "lcd/lcd_dummy_mipi.dtsi"
-#include "touchscreen/ums9230-spi3-gpio144-145-tp.dtsi"
-#include "battery/ums9230-1h10-overlay.dtsi"
+#include "battery/ums9230-x6525-battery.dtsi"
 #include "reserved-memory/ums9230-1h10-overlay.dtsi"
 #include "ums9230/wcn.dtsi"
 #include "wcn/wcn_modules.h"
@@ -66,6 +69,20 @@
 					debounce-interval = <2>;
 					wakeup-source;
 				};
+			};
+
+			fingerprint@0 {
+				compatible = "sil,silead_fp";
+				irq-gpios = <&eic_async 29 0>;
+				rst-gpios = <&ap_gpio 169 0>;
+				transsion-irq = <&eic_async 29 0>;
+				transsion-rst = <&ap_gpio 169 0>;
+			};
+
+			fingerprint@1 {
+				compatible = "goodix,goodix-fp";
+				fp-gpio-irq = <&eic_async 29 0>;
+				fp-gpio-reset = <&ap_gpio 169 0>;
 			};
 
 			audio-voice-trig {
@@ -115,8 +132,8 @@
 };
 
 &usb {
-	extcon = <&pmic_typec>, <&pmic_typec>;
-	vbus-supply = <&vddvbus>;
+	extcon = <&extcon_gpio>, <&pmic_typec>;
+	vbus-supply = <&vddvbus_aw32257>;
 	sprd,usb-data-enable = <1>;
 	status = "okay";
 };
@@ -124,6 +141,68 @@
 &pmic_typec {
 	extcon = <&extcon_gpio>;
 	status = "okay";
+};
+
+&cm {
+	compatible = "charger-manager";
+	cm-name = "battery";
+	cm-poll-mode = <2>;
+	cm-poll-interval = <15000>;
+	cm-battery-stat = <2>;
+	cm-fullbatt-vchkdrop-ms = <30000>;
+	cm-fullbatt-vchkdrop-volt = <10000>;
+	cm-fullbatt-capacity = <100>;
+	cm-num-chargers = <1>;
+	cm-chargers = "aw32257";
+	cm-fuel-gauge = "sc27xx-fgu";
+	cm-thermal-zone = "board-thmzone";
+	cm-battery-cold = <200>;
+	cm-battery-cold-in-minus;
+	cm-battery-hot = <800>;
+	cm-battery-temp-diff = <50>;
+	cm-charging-max = <43200000>;
+	cm-discharging-max = <2700000>;
+	cm-charge-voltage-max = <6200000>;
+	cm-charge-voltage-drop = <200000>;
+	cm-shutdown-voltage = <3100000>;
+	cm-tickle-time-out = <1500>;
+	cm-one-cap-time = <30>;
+	cm-wdt-interval = <60>;
+	cm-keep-awake;
+	monitored-battery = <&bat>;
+	phys = <&hsphy>;
+	extcon = <&pmic_typec>, <&pmic_pd>;
+	pd-extcon-enable;
+	status = "okay";
+};
+
+&spi3 {
+	status = "okay";
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	omnivision_tcm@0 {
+		compatible = "omnivision_tcm-modules";
+		reg = <0>;
+		spi-max-frequency = <9600000>;
+		panel = <&lcd_td4160_hx_mipi_hdp_x6525
+			 &lcd_td4160_txd_mipi_hdp_x6525
+			 &lcd_ft8057s_dpt_mipi_hdp_x6525>;
+
+		omnivision,irq-gpio = <&eic_async 16 0>;
+		omnivision,irq-on-state = <0>;
+		omnivision,reset-gpio = <&ap_gpio 145 GPIO_ACTIVE_HIGH>;
+		omnivision,reset-on-state = <0>;
+		omnivision,reset-active-ms = <20>;
+		omnivision,reset-delay-ms = <200>;
+		omnivision,power-delay-ms = <200>;
+		omnivision,spi-mode = <3>;
+		omnivision,byte-delay-us = <0>;
+		omnivision,block-delay-us = <0>;
+		omnivision,ubl-max-freq = <8000000>;
+		omnivision,ubl-byte-delay-us = <20>;
+		status = "okay";
+	};
 };
 
 &i2c0 {
@@ -210,8 +289,29 @@
 
 &i2c3 {
 	status = "okay";
+	clock-frequency = <400000>;
 	#address-cells = <1>;
 	#size-cells = <0>;
+
+	aw32257_chg: aw32257@6a {
+		compatible = "aw32257", "awinic,aw32257";
+		reg = <0x6a>;
+		phys = <&hsphy>;
+		extcon = <&extcon_gpio>;
+		monitored-battery = <&bat>;
+		charge,chg-pd-gpio = <&ap_gpio 115 0>;
+		ti,battery-regulation-voltage = <4400>;
+		ti,charge-current = <650000>;
+		ti,current-limit = <100000>;
+		ti,resistor-sense = <56>;
+		ti,termination-current = <60000>;
+		ti,weak-battery-voltage = <3400>;
+		status = "okay";
+
+		vddvbus_aw32257: otg-vbus {
+			regulator-name = "otg-vbus";
+		};
+	};
 };
 
 &i2c4 {

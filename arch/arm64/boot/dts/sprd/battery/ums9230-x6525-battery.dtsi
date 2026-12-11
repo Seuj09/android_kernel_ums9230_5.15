@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Auto-extracted from live Infinix Smart 8 (X6525) /proc/device-tree/battery */
+
+&bat {
+	compatible = "simple-battery";
+	status = "okay";
+	cap-calib-energy-density-ocv-table = <3350000 3800000>, <4150000 4350000>;
+	capacity-temp-table = <50 100>, <25 100>, <10 96>, <0 60>, <(-10) 50>;
+	cdp-jeita-temp-table = <1000 1030 0 4400000>, <1150 1180 700000 4400000>, <1450 1430 1500000 4400000>, <1550 1500 700000 4100000>;
+	charge-cdp-current-microamp = <1500000 1500000>;
+	charge-dcp-current-microamp = <2000000 2000000>;
+	charge-full-design-microamp-hours = <4950000>;
+	charge-pd-current-microamp = <2000000 2000000>;
+	charge-sdp-current-microamp = <500000 500000>;
+	charge-term-current-microamp = <200000>;
+	charge-unknown-current-microamp = <1500000 1500000>;
+	constant-charge-voltage-max-microvolt = <4400000>;
+	dcp-jeita-temp-table = <1000 1030 0 4400000>, <1150 1180 900000 4400000>, <1450 1430 2000000 4400000>, <1550 1500 1500000 4100000>;
+	factory-internal-resistance-micro-ohms = <140000>;
+	fast-charge-threshold-microvolt = <4100000>;
+	fchg-pd-jeita-temp-table = <1000 1030 0 4400000>, <1150 1180 900000 4400000>, <1450 1430 2000000 4400000>, <1550 1510 1500000 4400000>;
+	first-calib-capacity = <20>;
+	first-calib-voltage = <3500000>;
+	first-fullbatt-current = <350000>;
+	fullbatt-current = <200000>;
+	fullbatt-track-end-cur = <130000>;
+	fullbatt-track-end-vol = <4295000>;
+	fullbatt-voltage = <4360000>;
+	fullbatt-voltage-offset-microvolt = <35000>;
+	ocv-capacity-celsius = <20>;
+	ocv-capacity-table-0 = <4380000 100>, <4312000 95>, <4248000 90>, <4191000 85>, <4135000 80>, <4081000 75>, <4029000 70>, <3977000 65>, <3937000 60>, <3875000 55>, <3839000 50>, <3813000 45>, <3795000 40>, <3780000 35>, <3772000 30>, <3762000 25>, <3746000 20>, <3722000 15>, <3683000 10>, <3623000 5>, <3400000 0>;
+	resistance-temp-table = <50 80>, <25 100>, <10 168>, <0 421>, <(-10) 688>;
+	sdp-jeita-temp-table = <1000 1030 0 4400000>, <1150 1180 500000 4400000>, <1450 1430 500000 4400000>, <1550 1500 500000 4100000>;
+	unknown-jeita-temp-table = <1000 1030 0 4400000>, <1150 1180 700000 4400000>, <1450 1430 1500000 4400000>, <1550 1500 700000 4100000>;
+	voltage-min-design-microvolt = <3450000>;
+	voltage-temp-table = <2351000 800>, <2253000 850>, <2143000 900>, <2022000 950>, <1894000 1000>, <1760000 1050>, <1622000 1100>, <1483000 1150>, <1347000 1200>, <1216000 1250>, <1091000 1300>, <975000 1350>, <865000 1400>, <768000 1450>, <676000 1500>, <598000 1550>, <525000 1600>, <464000 1650>;
+};

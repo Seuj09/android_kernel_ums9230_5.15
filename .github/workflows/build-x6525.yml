@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       lto:
-        description: "Clang LTO mode (thin recommended for CI)"
+        description: "Clang LTO mode (thin for release, none for fast bringup)"
         required: false
         default: "thin"
         type: choice
@@ -31,7 +31,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            bc bison build-essential cpio device-tree-compiler dwarves flex \
+            bc bison build-essential ccache cpio device-tree-compiler dwarves flex \
             kmod libelf-dev libssl-dev lz4 python3 rsync xz-utils zstd
 
       - name: Checkout kernel tree (common)
@@ -48,9 +48,10 @@ jobs:
           path: companion
           fetch-depth: 1
 
-      - name: Link companion bsp/modules to workspace modules/
+      - name: Link companion bsp/modules and kernel5.15 layout
         run: |
           ln -sfn "$GITHUB_WORKSPACE/companion/bsp/modules" "$GITHUB_WORKSPACE/modules"
+          ln -sfn "$GITHUB_WORKSPACE/common" "$GITHUB_WORKSPACE/companion/bsp/kernel5.15/kernel5.15"
           ls -la "$GITHUB_WORKSPACE/modules"
 
       - name: Restore cached AOSP clang-r450784e
@@ -75,6 +76,22 @@ jobs:
           path: clang
           key: aosp-clang-r450784e-v1
 
+      - name: Restore ccache
+        id: cache-ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.ccache
+          key: x6525-ccache-${{ github.event.inputs.lto || 'thin' }}-${{ github.sha }}
+          restore-keys: |
+            x6525-ccache-${{ github.event.inputs.lto || 'thin' }}-
+            x6525-ccache-
+
+      - name: Configure ccache
+        run: |
+          ccache -M 4G
+          ccache -z
+          ccache -s
+
       - name: Download mkdtboimg.py
         run: |
           mkdir -p tools
@@ -90,9 +107,21 @@ jobs:
           CLANG_DIR: ${{ github.workspace }}/clang
           MKDTBOIMG: ${{ github.workspace }}/tools/mkdtboimg.py
           LTO_MODE: ${{ github.event.inputs.lto || 'thin' }}
+          USE_CCACHE: "1"
         run: |
           chmod +x common/scripts/build_x6525_515.sh
           common/scripts/build_x6525_515.sh
+
+      - name: Print ccache stats
+        if: always()
+        run: ccache -s || true
+
+      - name: Save ccache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.ccache
+          key: x6525-ccache-${{ github.event.inputs.lto || 'thin' }}-${{ github.sha }}
 
       - name: Publish build summary
         if: always()

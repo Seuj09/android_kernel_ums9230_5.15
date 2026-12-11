@@ -15,6 +15,7 @@ DIST_DIR="${DIST_DIR:-$ROOT_DIR/dist}"
 CLANG_DIR="${CLANG_DIR:-$ROOT_DIR/clang}"
 MKDTBOIMG="${MKDTBOIMG:-$ROOT_DIR/tools/mkdtboimg.py}"
 LTO_MODE="${LTO_MODE:-thin}"
+USE_CCACHE="${USE_CCACHE:-0}"
 JOBS="${JOBS:-$(nproc)}"
 
 export PATH="$CLANG_DIR/bin:$PATH"
@@ -33,36 +34,46 @@ export BSP_BOARD_NAME="ums9230_x6525"
 export BSP_DTBO="ums9230-x6525-overlay"
 export TARGET_BOARD_PLATFORM="ums9230"
 export TARGET_BUILD_VARIANT="userdebug"
-export MALI_PLATFORM_NAME="devicetree"
+export MALI_PLATFORM_NAME="qogirl6"
 export BSP_BOARD_CAMERA_MODULE_ISP_VERSION="isp2.6"
 export BSP_BOARD_CAMERA_MODULE_ISP_ADAPT_VERSION="qogirl6"
 export BSP_BOARD_CAMERA_MODULE_CPP_VERSION="lite_r6p0"
 export BSP_BOARD_CAMERA_MODULE_CSI_VERSION="receiver_r3p1"
 export BSP_BOARD_CAMERA_MODULE_DVFS="qogirl6"
 export BSP_BOARD_CAMERA_MODULE_VSP_ADAPT_VERSION="qogirl6"
-export BSP_KERNEL_BUILD_CONFIG="build.config.gki.aarch64.ums9230_x6525"
+export BSP_KERNEL_BUILD_CONFIG="build.config.gki.aarch64.ums9230_"
+
+if [ "$USE_CCACHE" = "1" ] && command -v ccache >/dev/null 2>&1; then
+  CC_BIN="ccache clang"
+  HOSTCC_BIN="ccache clang"
+  HOSTCXX_BIN="ccache clang++"
+else
+  CC_BIN="clang"
+  HOSTCC_BIN="clang"
+  HOSTCXX_BIN="clang++"
+fi
 
 MAKE_FLAGS=(
   "O=$OUT_DIR"
   "ARCH=arm64"
   "LLVM=1"
   "LLVM_IAS=1"
-  "CC=clang"
+  "CC=$CC_BIN"
   "LD=ld.lld"
   "AR=llvm-ar"
   "NM=llvm-nm"
   "OBJCOPY=llvm-objcopy"
   "OBJDUMP=llvm-objdump"
   "STRIP=llvm-strip"
-  "HOSTCC=clang"
-  "HOSTCXX=clang++"
+  "HOSTCC=$HOSTCC_BIN"
+  "HOSTCXX=$HOSTCXX_BIN"
   "KCFLAGS=-D__ANDROID_COMMON_KERNEL__"
   "DTC_FLAGS=-@"
 )
 
 mkdir -p "$OUT_DIR" "$DIST_DIR"/{boot,dtb,dtbo,modules/all,modules/vendor_boot,modules/vendor_dlkm,logs}
 
-echo "=== [1/6] Configuring kernel (gki_defconfig + sprd_gki_x6525.fragment, LTO=$LTO_MODE) ==="
+echo "=== [1/6] Configuring kernel (gki_defconfig + sprd_gki_x6525.fragment, LTO=$LTO_MODE, CCACHE=$USE_CCACHE) ==="
 cd "$KERNEL_DIR"
 scripts/kconfig/merge_config.sh -O "$OUT_DIR" -m -r \
   arch/arm64/configs/gki_defconfig \
@@ -114,9 +125,9 @@ STAGING_DIR="$OUT_DIR/modules_staging"
 rm -rf "$STAGING_DIR"
 make "${MAKE_FLAGS[@]}" INSTALL_MOD_PATH="$STAGING_DIR" INSTALL_MOD_STRIP=1 modules_install
 
-echo "=== [4/6] Building external Unisoc 5.15 modules ==="
+echo "=== [4/6] Patching & building external Unisoc 5.15 modules for X6525 ==="
 
-# Stub out Realme-only Himax/OCP2131 ODM hooks in dispc so sprd-drm.ko is standalone on X6525
+# 4a) Stub Realme-only Himax/OCP2131 ODM hooks in dispc so sprd-drm.ko is standalone on X6525
 DISPC_DIR="$MODULES_DIR/kernel5.15/display/dispc"
 if [ -d "$DISPC_DIR" ] && [ ! -f "$DISPC_DIR/x6525_odm_stubs.c" ]; then
   cat > "$DISPC_DIR/x6525_odm_stubs.c" <<'EOF'
@@ -138,6 +149,48 @@ EOF
   sed -i 's/^obj-\$(CONFIG_UNISOC_DISP) := sprd-drm.o/sprd-drm-y += x6525_odm_stubs.o\nobj-$(CONFIG_UNISOC_DISP) := sprd-drm.o/' "$DISPC_DIR/Kbuild"
 fi
 
+# 4b) Adapt omnivision_tcm for X6525 TD4160 panels + stock hdl_firmware_00/01.img + standalone hwinfo stub
+OVT_DIR="$MODULES_DIR/kernel5.15/touchscreen/odm/omnivision_tcm"
+if [ -d "$OVT_DIR" ] && [ ! -f "$OVT_DIR/x6525_hwinfo_stub.c" ]; then
+  sed -i 's/"lcd_td4160_cw_old_mipi_hd"/"lcd_td4160_hx_mipi_hdp_x6525"/g' "$OVT_DIR/omnivision_tcm_core.c"
+  sed -i 's/"lcd_td4160_cw_new_mipi_hd"/"lcd_td4160_txd_mipi_hdp_x6525"/g' "$OVT_DIR/omnivision_tcm_core.c"
+  sed -i 's/"hdl_firmware_0.img"/"hdl_firmware_00.img"/g' "$OVT_DIR/omnivision_tcm_zeroflash.c"
+  sed -i 's/"hdl_firmware_1.img"/"hdl_firmware_01.img"/g' "$OVT_DIR/omnivision_tcm_zeroflash.c"
+  sed -i 's/msleep(10000);/msleep(2000);/g' "$OVT_DIR/omnivision_tcm_zeroflash.c"
+  cat > "$OVT_DIR/x6525_hwinfo_stub.c" <<'EOF'
+// SPDX-License-Identifier: GPL-2.0-only
+#include <linux/hardware_info.h>
+void get_hardware_info_data(enum hardware_id id, const void *data) {}
+EOF
+fi
+
+# 4c) Stub Huaqin hardware_info in silead_fp and camera/sensor so both are standalone
+SILEAD_DIR="$MODULES_DIR/kernel5.15/input/fingerprint/silead"
+if [ -d "$SILEAD_DIR" ] && [ ! -f "$SILEAD_DIR/x6525_hwinfo_stub.c" ]; then
+  cat > "$SILEAD_DIR/x6525_hwinfo_stub.c" <<'EOF'
+// SPDX-License-Identifier: GPL-2.0-only
+#include <linux/hardware_info.h>
+void get_hardware_info_data(enum hardware_id id, const void *data) {}
+EOF
+  sed -i 's/^obj-m := \$(KO_MODULE_NAME).o/silead_fp-y := silead_fp.o x6525_hwinfo_stub.o\nobj-m := $(KO_MODULE_NAME).o/' "$SILEAD_DIR/Kbuild" || true
+fi
+
+CAM_SENSOR_DIR="$MODULES_DIR/common/camera/sensor"
+if [ -d "$CAM_SENSOR_DIR" ] && [ ! -f "$CAM_SENSOR_DIR/x6525_hwinfo_stub.c" ]; then
+  sed -i 's|../../../../kernel5.15/kernel5.15/include/linux/hardware_info.h|linux/hardware_info.h|g' "$CAM_SENSOR_DIR/sprd_sensor_core.c" || true
+  cat > "$CAM_SENSOR_DIR/x6525_hwinfo_stub.c" <<'EOF'
+// SPDX-License-Identifier: GPL-2.0-only
+#include <linux/hardware_info.h>
+void get_hardware_info_data(enum hardware_id id, const void *data) {}
+EOF
+fi
+
+# 4d) Fix missing sound/usb header path for usb_offload
+USB_OFFLOAD_DIR="$MODULES_DIR/kernel5.15/audio/sprd_audio/usb_offload"
+if [ -d "$USB_OFFLOAD_DIR" ] && ! grep -q 'sound/usb' "$USB_OFFLOAD_DIR/Kbuild"; then
+  sed -i '1i ccflags-y += -I$(srctree)/sound/usb' "$USB_OFFLOAD_DIR/Kbuild"
+fi
+
 REQUIRED_EXT_MODULES=(
   "kernel5.15/dmabufheap"
   "kernel5.15/display/gsp"
@@ -145,6 +198,8 @@ REQUIRED_EXT_MODULES=(
 )
 
 OPTIONAL_EXT_MODULES=(
+  "kernel5.15/touchscreen/odm/omnivision_tcm"
+  "kernel5.15/input/fingerprint/silead"
   "kernel5.15/wcn/bsp/unisoc_wcn_bsp"
   "kernel5.15/wcn/bluetooth/driver"
   "kernel5.15/wcn/gnss/unisoc_gnss/gnss_common_ctl"
@@ -152,6 +207,7 @@ OPTIONAL_EXT_MODULES=(
   "kernel5.15/wcn/gnss/unisoc_gnss/gnss_pmnotify_ctl"
   "kernel5.15/wcn/fm/driver"
   "kernel5.15/wcn/wlan/wlan_combo"
+  "common/camera/power"
   "kernel5.15/video/sprd-vsp-power"
   "kernel5.15/video/sprd-vpu"
   "kernel5.15/video/sprd-jpg"
@@ -172,19 +228,20 @@ OPTIONAL_EXT_MODULES=(
   "kernel5.15/audio/sprd/dai/vbc/v4/vbc_dai"
   "kernel5.15/audio/sprd/dai/vbc/v4/fe_dai"
   "kernel5.15/audio/sprd/codec/dummy-codec"
-  "kernel5.15/audio/sprd/codec/sprd/sc2730/codec"
-  "kernel5.15/audio/sprd/codec/sprd/sc2730/power"
+  "kernel5.15/audio/sprd/codec/sprd/sipa_drv_3_1_10/driver"
+  "kernel5.15/audio/sprd/codec/sprd/sipa_drv_3_1_10/tuning"
   "kernel5.15/audio/sprd/codec/sprd/sc2730/power_dev"
+  "kernel5.15/audio/sprd/codec/sprd/sc2730/power"
+  "kernel5.15/audio/sprd/codec/sprd/sc2730/codec"
   "kernel5.15/audio/sprd/codec/sprd/pdm_r2p0"
+  "kernel5.15/audio/sprd/codec/sprd/ucp1301"
   "kernel5.15/audio/sprd/machine/sprd_card"
-  "common/camera/power"
   "common/camera/mmdvfs"
   "common/camera/cpp"
   "common/camera/flash/flash_drv"
   "common/camera/flash/ocp81375"
   "common/camera/sensor"
   "common/camera/cam_sys"
-  "kernel5.15/touchscreen/odm/omnivision_tcm"
 )
 
 # Accumulate extra Module.symvers across dependent external modules
@@ -223,8 +280,8 @@ build_ext_mod() {
     BUILT_EXT+=("$rel")
     echo "[OK] $rel"
   else
-    echo "[FAIL] $rel (last 40 lines):"
-    tail -n 40 "$log_file"
+    echo "[FAIL] $rel (last 30 lines):"
+    tail -n 30 "$log_file"
     if [ "$required" = "1" ]; then
       return 1
     fi
@@ -236,14 +293,14 @@ for m in "${REQUIRED_EXT_MODULES[@]}"; do
   build_ext_mod "$m" 1
 done
 
-# Build Mali GPU (gpu/natt/mali) with its specific Kbuild variables
+# Build Mali GPU (gpu/natt/mali) with its qogirl6 platform Kbuild variables
 echo "--- Building Mali GPU (kernel5.15/gpu/natt/mali) ---"
 MALI_DIR="$MODULES_DIR/kernel5.15/gpu/natt/mali"
 MALI_LOG="$DIST_DIR/logs/ext_gpu_natt_mali.log"
 if make "${MAKE_FLAGS[@]}" -j"$JOBS" \
   "M=$MALI_DIR" \
   "CONFIG_MALI_MIDGARD=m" \
-  "CONFIG_MALI_PLATFORM_NAME=devicetree" \
+  "CONFIG_MALI_PLATFORM_NAME=qogirl6" \
   "CONFIG_MALI_BOARD_PLATFORM=ums9230" \
   "CONFIG_TARGET_BOARD=ums9230_x6525" \
   "KBUILD_EXTRA_SYMBOLS=$EXTRA_SYMVERS" \
@@ -256,14 +313,28 @@ if make "${MAKE_FLAGS[@]}" -j"$JOBS" \
   BUILT_EXT+=("kernel5.15/gpu/natt/mali")
   echo "[OK] kernel5.15/gpu/natt/mali"
 else
-  echo "[WARN] Mali build failed (last 40 lines):"
-  tail -n 40 "$MALI_LOG"
+  echo "[WARN] Mali build failed (last 30 lines):"
+  tail -n 30 "$MALI_LOG"
   FAILED_OPT+=("kernel5.15/gpu/natt/mali")
 fi
 
 for m in "${OPTIONAL_EXT_MODULES[@]}"; do
   build_ext_mod "$m" 0
 done
+
+# Pass 2: retry any optional modules that failed due to cross-module KBUILD_EXTRA_SYMBOLS ordering
+if [ "${#FAILED_OPT[@]}" -gt 0 ]; then
+  echo "=== [4b/6] Pass-2 retry for ${#FAILED_OPT[@]} optional module(s) with full KBUILD_EXTRA_SYMBOLS ==="
+  RETRY_LIST=("${FAILED_OPT[@]}")
+  FAILED_OPT=()
+  for m in "${RETRY_LIST[@]}"; do
+    if [[ "$m" == *"(missing dir)"* ]] || [[ "$m" == "kernel5.15/gpu/natt/mali" ]]; then
+      FAILED_OPT+=("$m")
+      continue
+    fi
+    build_ext_mod "$m" 0
+  done
+fi
 
 echo "=== [5/6] Packaging DTBO images and module partitions ==="
 DTBO_FILE="$DIST_DIR/dtbo/ums9230-x6525-overlay.dtbo"
@@ -283,13 +354,9 @@ fi
 
 # Collect all built .ko files flat into dist/modules/all
 find "$STAGING_DIR/lib/modules/$KREL" -name '*.ko' -exec cp -f {} "$DIST_DIR/modules/all/" \;
-# Also catch any external .ko not copied by modules_install
 find "$MODULES_DIR" -name '*.ko' -exec cp -f {} "$DIST_DIR/modules/all/" \;
 
-# Generate depmod metadata for staging tree
-depmod -b "$STAGING_DIR" "$KREL" || true
-
-# Organize first-stage vendor_boot modules (critical for mounting super/userdata, display, USB/ADB)
+# Organize first-stage vendor_boot modules (critical for mounting super/userdata, display, touch, USB/ADB)
 VENDOR_BOOT_PATTERNS=(
   sprd_wdt_fiq sprd_sip_svc sprd_systimer sprd_time_sync sprd_time_sync_cp
   clk-sprd ums9230-clk spi-sprd-adi sprd-sc27xx-spi rtc-sc27xx
@@ -309,6 +376,7 @@ VENDOR_BOOT_PATTERNS=(
   sc27xx_typec sprd_tcpm sc27xx_pd musb_hdrc musb_sprd usb_f_vser
   sprd-dma virt-dma unisoc-iommu sprd-dmabuf
   apsys-dvfs sprd-gsp sprd-drm sprd_bl
+  omnivision_tcm-modules
   sprd_battery_info sprd-charger-manager sc27xx_fuel_gauge aw32257_charger
   zram zsmalloc
 )
@@ -332,7 +400,7 @@ for f in "$DIST_DIR/modules/all"/*.ko; do
   fi
 done
 
-# Generate modules.load lists (sorted deterministically; vendor_boot follows dependency order above)
+# Generate modules.load + depmod metadata for vendor_boot and vendor_dlkm
 : > "$DIST_DIR/modules/vendor_boot/modules.load"
 for pat in "${VENDOR_BOOT_PATTERNS[@]}"; do
   for cand in "${pat}.ko" "${pat//-/_}.ko" "${pat//_/-}.ko"; do
@@ -343,6 +411,24 @@ for pat in "${VENDOR_BOOT_PATTERNS[@]}"; do
 done
 
 ls -1 "$DIST_DIR/modules/vendor_dlkm"/*.ko 2>/dev/null | xargs -r -n1 basename | sort > "$DIST_DIR/modules/vendor_dlkm/modules.load"
+
+gen_depmod() {
+  local target_dir="$1"
+  local tmp_root="$OUT_DIR/depmod_tmp"
+  rm -rf "$tmp_root"
+  mkdir -p "$tmp_root/lib/modules/$KREL"
+  cp -f "$target_dir"/*.ko "$tmp_root/lib/modules/$KREL/" 2>/dev/null || true
+  cp -f "$OUT_DIR/modules.order" "$OUT_DIR/modules.builtin" "$tmp_root/lib/modules/$KREL/" 2>/dev/null || true
+  depmod -b "$tmp_root" "$KREL" || true
+  for meta in modules.dep modules.alias modules.softdep; do
+    if [ -f "$tmp_root/lib/modules/$KREL/$meta" ]; then
+      sed 's|[^ ]*/||g' "$tmp_root/lib/modules/$KREL/$meta" > "$target_dir/$meta"
+    fi
+  done
+}
+
+gen_depmod "$DIST_DIR/modules/vendor_boot"
+gen_depmod "$DIST_DIR/modules/vendor_dlkm"
 
 echo "=== [6/6] Writing build summary ==="
 TOTAL_KO="$(ls -1 "$DIST_DIR/modules/all"/*.ko 2>/dev/null | wc -l)"
@@ -356,7 +442,7 @@ VERMAGIC="$( [ -n "$SAMPLE_KO" ] && modinfo -F vermagic "$SAMPLE_KO" 2>/dev/null
   echo ""
   echo "- **Kernel Release:** \`$KREL\`"
   echo "- **Vermagic:** \`$VERMAGIC\`"
-  echo "- **LTO Mode:** \`$LTO_MODE\`"
+  echo "- **LTO Mode:** \`$LTO_MODE\` (ccache=$USE_CCACHE)"
   echo "- **Total .ko modules:** $TOTAL_KO (vendor_boot: $VB_KO, vendor_dlkm: $VD_KO)"
   echo "- **Built external modules (${#BUILT_EXT[@]}):** ${BUILT_EXT[*]:-none}"
   echo "- **Failed/skipped optional external modules (${#FAILED_OPT[@]}):** ${FAILED_OPT[*]:-none}"
