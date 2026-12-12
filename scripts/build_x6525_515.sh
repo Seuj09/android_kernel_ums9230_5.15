@@ -1042,6 +1042,11 @@ if old_ion in p:
 else:
     p = p.replace("return ion_alloc(len, heap_id_mask, flags);",
                   "#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))\n\treturn NULL;\n#else\n\treturn ion_alloc(len, heap_id_mask, flags);\n#endif", 1)
+# Avoid leaking dma_heap reference on every camera buffer allocation
+old_alloc = "\tbuf_info->dmabuf_p[0] = dma_heap_buffer_alloc(dmaheap, size, O_RDWR | O_CLOEXEC, 0);\n\treturn ret;"
+new_alloc = "\tbuf_info->dmabuf_p[0] = dma_heap_buffer_alloc(dmaheap, size, O_RDWR | O_CLOEXEC, 0);\n\tdma_heap_put(dmaheap);\n\treturn ret;"
+if old_alloc in p:
+    p = p.replace(old_alloc, new_alloc, 1)
 open(p_port, "w").write(p)
 
 # Align sprd_cpp_addr in interface/cam_sys/sprd_cpp.h too (5.4 uses unsigned int y/u/v)
@@ -1137,6 +1142,39 @@ s = s.replace(
 
 open(p, "w").write(s)
 print("Patched flash_ic_ocp81375_drv.c: default torch tables + flash-torch-en-gpios support")
+PYEOF
+fi
+
+# 4c-4) Fix video flashing dots/cache speckles in sprd-vpu/common_drv.c:
+# Stock X6525 Android 13 OMX codec leaves mapdata->need_cache_sync=0 (5.4 vsp_common.c
+# always called dma_buf_attach + dma_buf_map_attachment unconditionally). Skipping it
+# in 5.15 leaves dirty CPU cache lines that evict onto VPU-decoded YUV frames as dots.
+VPU_COMMON_C="$MODULES_DIR/kernel5.15/video/sprd-vpu/common_drv.c"
+if [ -f "$VPU_COMMON_C" ] && ! grep -q 'X6525: always sync VPU dmabuf' "$VPU_COMMON_C"; then
+  python3 - "$VPU_COMMON_C" <<'PYEOF'
+import sys
+p = sys.argv[1]
+s = open(p, "r").read().replace("\r\n", "\n")
+
+old_get = "\tif (mapdata->need_cache_sync) {\n\t\tattachment = dma_buf_attach(dmabuf, data->dev);"
+assert old_get in s, "common_drv.c get_iova mismatch"
+s = s.replace(
+    old_get,
+    "\t/* X6525: always sync VPU dmabuf (stock 5.4 OMX leaves need_cache_sync=0) */\n"
+    "\tmapdata->need_cache_sync = 1;\n" + old_get,
+    1
+)
+
+old_free = "\tif (ummapdata->need_cache_sync) {\n\t\tdma_buf_unmap_attachment(entry->attachment, entry->table, DMA_BIDIRECTIONAL);"
+assert old_free in s, "common_drv.c free_iova mismatch"
+s = s.replace(
+    old_free,
+    "\tif (entry->need_cache_sync && entry->attachment && entry->table) {\n\t\tdma_buf_unmap_attachment(entry->attachment, entry->table, DMA_BIDIRECTIONAL);",
+    1
+)
+
+open(p, "w").write(s)
+print("Patched sprd-vpu/common_drv.c: unconditional dma_buf attach/map cache sync (fixes video dots)")
 PYEOF
 fi
 

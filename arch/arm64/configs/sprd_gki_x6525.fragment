@@ -246,12 +246,16 @@ CONFIG_UNISOC_MAILBOX=m
 CONFIG_UNISOC_MAILBOX_R2=y
 CONFIG_UNISOC_MAPUSER=m
 # CONFIG_UNISOC_MINIDUMP_FTRACE is not set
-CONFIG_UNISOC_MM_DIRECT_SWAPPINESS=y
+# Disable invasive Unisoc out-of-tree MM reclaim hooks that cause direct-reclaim
+# livelocks/OOM freezes on 4GB RAM (kshrink_slabd bypasses sync shrink_slab and
+# corrupts current->reclaim_state; kshrink_lruvecd intercepts page trylocks into
+# a single spinlock/thread). Keep unisoc_mm_reclaim=m stub for sprd-drm symbol.
+# CONFIG_UNISOC_MM_DIRECT_SWAPPINESS is not set
 CONFIG_UNISOC_MM_ENHANCE_MEMINFO=m
 CONFIG_UNISOC_MM_RECLAIM=m
-CONFIG_UNISOC_MM_SHRINKLRU=y
-CONFIG_UNISOC_MM_SHRINKSLAB=y
-CONFIG_UNISOC_MM_SHRINK_ANON=y
+# CONFIG_UNISOC_MM_SHRINKLRU is not set
+# CONFIG_UNISOC_MM_SHRINKSLAB is not set
+# CONFIG_UNISOC_MM_SHRINK_ANON is not set
 CONFIG_UNISOC_MODEM=m
 CONFIG_UNISOC_MODEM_LOADER=m
 CONFIG_UNISOC_MODEM_POWER_MANAGER=m
@@ -304,7 +308,8 @@ CONFIG_WCN_INTEG=y
 CONFIG_WCN_SLP=y
 # CONFIG_WILC1000_SDIO is not set
 # CONFIG_WILC1000_SPI is not set
-CONFIG_ZRAM_DEDUP=y
+# Disable ZRAM_DEDUP (eliminates per-bucket spinlocks/RB-tree stalls & ~25MB slab overhead under swap pressure)
+# CONFIG_ZRAM_DEDUP is not set
 # CONFIG_ZRAM_WRITEBACK is not set
 CONFIG_SUSPEND_SKIP_SYNC=y
 
