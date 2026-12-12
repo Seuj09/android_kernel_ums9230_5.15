@@ -73,6 +73,7 @@
 
 			fingerprint@0 {
 				compatible = "sil,silead_fp";
+				avdd-supply = <&vddldo1>;
 				irq-gpios = <&eic_async 29 0>;
 				rst-gpios = <&ap_gpio 169 0>;
 				transsion-irq = <&eic_async 29 0>;
@@ -165,6 +166,7 @@
 
 &pmic_fgu {
 	monitored-battery = <&bat>;
+	monitored-battery-0 = <&bat>;
 	sprd,calib-resistance-micro-ohms = <10000>;
 	sprd,comp-resistance-mohm = <20>;
 	fgu-capacity-track;
@@ -206,6 +208,7 @@
 	cm-wdt-interval = <60>;
 	cm-keep-awake;
 	monitored-battery = <&bat>;
+	monitored-battery-0 = <&bat>;
 	phys = <&hsphy>;
 	extcon = <&pmic_typec>, <&pmic_pd>;
 	pd-extcon-enable;

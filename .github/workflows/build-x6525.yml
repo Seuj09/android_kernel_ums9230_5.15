@@ -101,8 +101,12 @@ jobs:
       - name: Download mkdtboimg.py
         run: |
           mkdir -p tools
-          curl -fSL "https://android.googlesource.com/platform/system/libufdt/+archive/refs/heads/android13-release/utils/src.tar.gz" \
-            | tar -xz -C tools
+          curl -fSL --retry 5 --retry-delay 3 --retry-all-errors \
+            "https://android.googlesource.com/platform/system/libufdt/+archive/refs/heads/android13-release/utils/src.tar.gz" \
+            | tar -xz -C tools || \
+          curl -fSL --retry 5 --retry-delay 3 \
+            "https://raw.githubusercontent.com/LineageOS/android_system_libufdt/lineage-20.0/utils/src/mkdtboimg.py" \
+            -o tools/mkdtboimg.py
           ls -la tools/mkdtboimg.py
 
       - name: Build X6525 5.15.178 GKI + DTBs + Vendor Modules

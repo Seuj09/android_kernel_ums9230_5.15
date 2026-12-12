@@ -219,10 +219,60 @@ void get_hardware_info_data(enum hardware_id id, const void *data) {}
 EOF
 fi
 
-# 4c) Strip Huaqin hardware_info calls from silead_fp and camera/sensor so both build standalone
+# 4c) Adapt silead_fp for X6525 (vddldo1 regulator power, non-fatal pinctrl, strip hardware_info)
 SILEAD_DIR="$MODULES_DIR/kernel5.15/input/fingerprint/silead"
 if [ -d "$SILEAD_DIR" ]; then
   sed -i '/get_hardware_info_data(/d' "$SILEAD_DIR/silead_fp.c" || true
+  python3 - "$SILEAD_DIR/silead_fp.h" "$SILEAD_DIR/silead_fp_sprd.c" <<'PYEOF'
+import sys
+p_h, p_sprd = sys.argv[1], sys.argv[2]
+
+sh = open(p_h, "r").read()
+if "//#define BSP_SIL_POWER_SUPPLY_REGULATOR" in sh:
+    sh = sh.replace("//#define BSP_SIL_POWER_SUPPLY_REGULATOR", "#define BSP_SIL_POWER_SUPPLY_REGULATOR", 1)
+    sh = sh.replace("#define BSP_SIL_POWER_SUPPLY_GPIO", "//#define BSP_SIL_POWER_SUPPLY_GPIO", 1)
+    open(p_h, "w").write(sh)
+    print("Patched silead_fp.h: enabled BSP_SIL_POWER_SUPPLY_REGULATOR")
+
+sc = open(p_sprd, "r").read()
+if "x6525: regulator IS_ERR guards" not in sc:
+    old_reg = (
+        '    fp_dev->avdd_ldo = regulator_get(&fp_dev->spi->dev, "avdd");\n'
+        '    fp_dev->vddio_ldo= regulator_get(&fp_dev->spi->dev, "vddio");\n'
+    )
+    new_reg = (
+        '    /* x6525: regulator IS_ERR guards */\n'
+        '    fp_dev->avdd_ldo = regulator_get(&fp_dev->spi->dev, "avdd");\n'
+        '    if (IS_ERR(fp_dev->avdd_ldo)) {\n'
+        '        LOG_MSG_DEBUG(ERR_LOG, "%s: avdd regulator_get failed: %ld\\n", __func__, PTR_ERR(fp_dev->avdd_ldo));\n'
+        '        fp_dev->avdd_ldo = NULL;\n'
+        '    }\n'
+        '    fp_dev->vddio_ldo = regulator_get(&fp_dev->spi->dev, "vddio");\n'
+        '    if (IS_ERR(fp_dev->vddio_ldo))\n'
+        '        fp_dev->vddio_ldo = NULL;\n'
+    )
+    assert old_reg in sc, "Failed to find regulator_get lines in silead_fp_sprd.c"
+    sc = sc.replace(old_reg, new_reg, 1)
+
+    old_pinctrl = (
+        '    status = use_pinctrl_init(fp_dev);\n'
+        '    if (status) {\n'
+        '        LOG_MSG_DEBUG(ERR_LOG,"[%s] spi pinctrl init failed\\n",__func__);\n'
+        '        goto pinctrl_err;\n'
+        '    }\n'
+    )
+    new_pinctrl = (
+        '    if (use_pinctrl_init(fp_dev)) {\n'
+        '        LOG_MSG_DEBUG(INFO_LOG,"[%s] no spi pinctrl configured, continuing\\n",__func__);\n'
+        '        fp_dev->fingerprint_pinctrl = NULL;\n'
+        '    }\n'
+    )
+    assert old_pinctrl in sc, "Failed to find use_pinctrl_init block in silead_fp_sprd.c"
+    sc = sc.replace(old_pinctrl, new_pinctrl, 1)
+    sc = sc.replace("pinctrl_err:\n", "", 1)
+    open(p_sprd, "w").write(sc)
+    print("Patched silead_fp_sprd.c: regulator IS_ERR guards + non-fatal pinctrl")
+PYEOF
 fi
 
 CAM_SENSOR_DIR="$MODULES_DIR/common/camera/sensor"
@@ -949,6 +999,12 @@ if [ -f "$DIST_DIR/modules/all/unisoc_wcn_bsp.ko" ]; then
         "$DIST_DIR/modules/all/gnss_dbg.ko" \
         "$DIST_DIR/modules/all/gnss_pmnotify_ctl.ko"
 fi
+
+# Drop aggressive Unisoc/Oplus hang-panic debug watchdogs (native_hang_monitor panics
+# if any vendor_dlkm insmod takes >2000ms during concurrent apexd eMMC I/O)
+rm -f "$DIST_DIR/modules/all/native_hang_monitor.ko" \
+      "$DIST_DIR/modules/all/sprd_aphang.ko" \
+      "$DIST_DIR/modules/all/shutdown_detect.ko"
 
 # Partition modules into vendor_boot (with automatic transitive dependency closure) and vendor_dlkm,
 # topologically sort all modules.load* files, generate depmod metadata with exact stock path prefixes,
