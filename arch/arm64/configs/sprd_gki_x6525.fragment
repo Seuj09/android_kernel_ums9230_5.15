@@ -310,7 +310,7 @@ CONFIG_WCN_SLP=y
 # CONFIG_WILC1000_SPI is not set
 # Disable ZRAM_DEDUP (eliminates per-bucket spinlocks/RB-tree stalls & ~25MB slab overhead under swap pressure)
 # CONFIG_ZRAM_DEDUP is not set
-CONFIG_ZRAM_WRITEBACK=y
+# CONFIG_ZRAM_WRITEBACK is not set
 CONFIG_ZRAM_MEMORY_TRACKING=y
 CONFIG_SUSPEND_SKIP_SYNC=y
 

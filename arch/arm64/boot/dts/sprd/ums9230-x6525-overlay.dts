@@ -213,7 +213,7 @@
 	phys = <&hsphy>;
 	extcon = <&pmic_typec>, <&pmic_pd>;
 	pd-extcon-enable;
-	sprd,pd-fixed-max-microwatt = <5000000>;
+	sprd,pd-fixed-max-microwatt = <10000000>;
 	status = "okay";
 };
 

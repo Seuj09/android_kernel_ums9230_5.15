@@ -10,6 +10,7 @@
 	charge-cdp-current-microamp = <1500000 1500000>;
 	charge-dcp-current-microamp = <2000000 2000000>;
 	charge-full-design-microamp-hours = <4950000>;
+	charge-full-microamp-hours = <4950000>;
 	charge-pd-current-microamp = <2000000 2000000>;
 	charge-sdp-current-microamp = <500000 500000>;
 	charge-term-current-microamp = <200000>;
