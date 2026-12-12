@@ -1016,11 +1016,13 @@ if [ -d "$TRANSSION_CAM_DIR/core/isp2.6" ]; then
 import sys
 p_adapt, p_port, p_cpp = sys.argv[1], sys.argv[2], sys.argv[3]
 
-s = open(p_adapt, "r").read()
+s = open(p_adapt, "r").read().replace("\r\n", "\n")
+assert "#include <uapi/linux/sprd_dmabuf.h>" in s, "cam_kernel_adapt.h mismatch"
 s = s.replace("#include <uapi/linux/sprd_dmabuf.h>", "#include <linux/fcntl.h>\n#include <linux/sprd_dmabuf.h>")
 open(p_adapt, "w").write(s)
 
-p = open(p_port, "r").read()
+p = open(p_port, "r").read().replace("\r\n", "\n")
+assert "return ion_alloc(len, heap_id_mask, flags);" in p, "cam_porting.c mismatch"
 old_ion = """struct dma_buf * cam_ion_alloc(size_t len, unsigned int heap_id_mask,
 \t\t\t\t\tunsigned int flags)
 {
@@ -1037,13 +1039,13 @@ new_ion = """struct dma_buf * cam_ion_alloc(size_t len, unsigned int heap_id_mas
 }"""
 if old_ion in p:
     p = p.replace(old_ion, new_ion, 1)
-elif "return ion_alloc(len, heap_id_mask, flags);" in p:
+else:
     p = p.replace("return ion_alloc(len, heap_id_mask, flags);",
                   "#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))\n\treturn NULL;\n#else\n\treturn ion_alloc(len, heap_id_mask, flags);\n#endif", 1)
 open(p_port, "w").write(p)
 
 # Align sprd_cpp_addr in interface/cam_sys/sprd_cpp.h too (5.4 uses unsigned int y/u/v)
-c = open(p_cpp, "r").read()
+c = open(p_cpp, "r").read().replace("\r\n", "\n")
 old_addr = "struct sprd_cpp_addr {\n\tunsigned long long y;\n\tunsigned long long u;\n\tunsigned long long v;\n\tint mfd[3];\n};"
 new_addr = "struct sprd_cpp_addr {\n\tunsigned int y;\n\tunsigned int u;\n\tunsigned int v;\n\tunsigned int mfd[3];\n};"
 if old_addr in c:
@@ -1076,6 +1078,59 @@ if old_case in sc:
     sc = sc.replace(old_case, "", 1)
     open(p_c, "w").write(sc)
     print("Patched sprd_sensor_core.c: removed shifted SPRD_SENSOR_VDD_3800MV case")
+PYEOF
+fi
+
+# 4c-3) Fix flash_ic_ocp81375_drv.c: initialize default torch/flash current tables at probe
+# (otherwise led1/led2_level_torch[] remain 0 until camera HAL calls init_param_bk) and
+# optionally drive flash-torch-en-gpios (GPIO 137 on X6525) when opening/closing torch.
+OCP_FLASH_C="$MODULES_DIR/common/camera/flash/ocp81375/flash_ic_ocp81375_drv.c"
+if [ -f "$OCP_FLASH_C" ] && ! grep -q 'torch_en_gpio' "$OCP_FLASH_C"; then
+  python3 - "$OCP_FLASH_C" <<'PYEOF'
+import sys
+p = sys.argv[1]
+s = open(p, "r").read().replace("\r\n", "\n")
+
+old1 = "\tstruct flash_ic_cfg flash_cfg;\n};"
+assert old1 in s, "ocp81375 struct mismatch"
+s = s.replace(old1, "\tstruct flash_ic_cfg flash_cfg;\n\tint torch_en_gpio;\n};", 1)
+
+old2 = "\tif (drv_data->i2c_info) {\n\t\tif( LED1_BK == drv_data->flash_cfg.flash_idx || LED1_BK_LED2_FRONT == drv_data->flash_cfg.flash_idx){\n\t\t\t/*add by bingfeng.li for sprd platform support 360flash systemUI flash device node. add start*/"
+assert old2 in s, "ocp81375 open_torch_bk mismatch"
+s = s.replace(
+    old2,
+    "\tif (gpio_is_valid(drv_data->torch_en_gpio))\n\t\tgpio_direction_output(drv_data->torch_en_gpio, 1);\n\tif (ocp81375_reg_value[REG_TORCH_CURRENT_LED1] == 0)\n\t\tocp81375_reg_value[REG_TORCH_CURRENT_LED1] = led1_level_torch[7] ? led1_level_torch[7] : 0x16;\n\tif (ocp81375_reg_value[REG_TORCH_CURRENT_LED2] == 0)\n\t\tocp81375_reg_value[REG_TORCH_CURRENT_LED2] = led2_level_torch[7] ? led2_level_torch[7] : 0x16;\n" + old2,
+    1
+)
+
+old3 = "\t\t\tpr_err(\"Error::sprd_flash_ocp81375_close_torch_bk  idx = %d!!!\\n\",drv_data->flash_cfg.flash_idx);\n\t\t}\n\t}\n\treturn 0;\n}"
+assert old3 in s, "ocp81375 close_torch_bk mismatch"
+s = s.replace(
+    old3,
+    "\t\t\tpr_err(\"Error::sprd_flash_ocp81375_close_torch_bk  idx = %d!!!\\n\",drv_data->flash_cfg.flash_idx);\n\t\t}\n\t}\n\tif (gpio_is_valid(drv_data->torch_en_gpio))\n\t\tgpio_direction_output(drv_data->torch_en_gpio, 0);\n\treturn 0;\n}",
+    1
+)
+
+old4 = "\tdrv_data_tmp = pdata;\n\tpr_info(\"flash-ic-driver ocp81375 probe succeed\\n\");"
+assert old4 in s, "ocp81375 probe mismatch"
+s = s.replace(
+    old4,
+    "\tpdata->torch_en_gpio = of_get_named_gpio(dev->of_node, \"flash-torch-en-gpios\", 0);\n"
+    "\tif (gpio_is_valid(pdata->torch_en_gpio)) {\n"
+    "\t\tif (devm_gpio_request_one(dev, pdata->torch_en_gpio, GPIOF_OUT_INIT_LOW, \"flash-torch-en\"))\n"
+    "\t\t\tpdata->torch_en_gpio = -EINVAL;\n"
+    "\t}\n"
+    "\tinit_param_bk(pdata, 180, 1000);\n"
+    "\tinit_param_front(pdata, 180, 1000);\n"
+    "\tocp81375_reg_value[REG_TORCH_CURRENT_LED1] = led1_level_torch[7] ? led1_level_torch[7] : 0x16;\n"
+    "\tocp81375_reg_value[REG_TORCH_CURRENT_LED2] = led2_level_torch[7] ? led2_level_torch[7] : 0x16;\n"
+    "\tdrv_data_tmp = pdata;\n"
+    "\tpr_info(\"flash-ic-driver ocp81375 probe succeed\\n\");",
+    1
+)
+
+open(p, "w").write(s)
+print("Patched flash_ic_ocp81375_drv.c: default torch tables + flash-torch-en-gpios support")
 PYEOF
 fi
 
