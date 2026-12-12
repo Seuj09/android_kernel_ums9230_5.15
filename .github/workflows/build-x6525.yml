@@ -37,7 +37,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             bc bison build-essential ccache cpio device-tree-compiler dwarves erofs-utils flex \
-            kmod libelf-dev libssl-dev lz4 python3 rsync xz-utils zstd
+            gcc-aarch64-linux-gnu kmod libelf-dev libssl-dev lz4 python3 rsync xz-utils zip zstd
 
       - name: Checkout kernel tree (common)
         uses: actions/checkout@v4
@@ -142,6 +142,18 @@ jobs:
           chmod +x common/scripts/build_x6525_515.sh
           common/scripts/build_x6525_515.sh
 
+      - name: Package universal AnyKernel3 flashable zip
+        if: ${{ inputs.dtbo_only != true }}
+        env:
+          ROOT_DIR: ${{ github.workspace }}
+          KERNEL_DIR: ${{ github.workspace }}/common
+          DIST_DIR: ${{ github.workspace }}/dist
+          AK3_DIR: ${{ github.workspace }}/AnyKernel3
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          chmod +x common/scripts/pack_anykernel3.sh
+          common/scripts/pack_anykernel3.sh
+
       - name: Print ccache stats
         if: always()
         run: ccache -s || true
@@ -159,6 +171,21 @@ jobs:
           if [ -f dist/build-summary.txt ]; then
             cat dist/build-summary.txt >> "$GITHUB_STEP_SUMMARY"
           fi
+          if [ -f dist/anykernel3/SHA256SUMS.txt ]; then
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "## AnyKernel3 Flashable Zip" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            cat dist/anykernel3/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload AnyKernel3 flashable zip
+        if: ${{ success() && inputs.dtbo_only != true }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: PulseCore-X6525-5.15-AK3-${{ github.run_number }}
+          path: dist/anykernel3/
+          retention-days: 14
 
       - name: Upload X6525 5.15 artifacts
         if: always()

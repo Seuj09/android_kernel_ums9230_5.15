@@ -196,7 +196,7 @@ EXPORT_SYMBOL_GPL(pulsecore_ioflow_cap_iowait_boost);
 /*
  * WriteFlow: eMMC-friendly foreground/background dirty-writeback pacing
  * (mm/page-writeback.c:domain_dirty_limits).
- * - Never touches kernel threads, PF_LESS_THROTTLE, or RT tasks.
+ * - Never touches kernel threads, PF_LOCAL_THROTTLE, or RT tasks.
  * - Foreground / multitasking-chain writers get +12.5% headroom during touch
  *   or app launch so UI/SQLite writes don't stall prematurely.
  * - Background writers get -25% thresholds during touch/launch or memory
@@ -221,7 +221,7 @@ void pulsecore_ioflow_adjust_dirty_limits(struct task_struct *task,
 	if (t < 64)
 		return;
 
-	if ((task->flags & (PF_KTHREAD | PF_LESS_THROTTLE | PF_KSWAPD |
+	if ((task->flags & (PF_KTHREAD | PF_LOCAL_THROTTLE | PF_KSWAPD |
 			    PF_MEMALLOC | PF_EXITING)) || rt_task(task))
 		return;
 
