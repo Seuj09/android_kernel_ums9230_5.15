@@ -82,6 +82,7 @@
 
 			fingerprint@1 {
 				compatible = "goodix,goodix-fp";
+				avdd-supply = <&vddldo1>;
 				fp-gpio-irq = <&eic_async 29 0>;
 				fp-gpio-reset = <&ap_gpio 169 0>;
 			};
@@ -102,7 +103,7 @@
 };
 
 &chosen {
-	bootargs = "earlycon console=ttyS1,115200n8 loop.max_part=7 loglevel=7 firmware_class.path=/odm/firmware,/vendor/firmware init=/init root=/dev/ram0 rw printk.devkmsg=on swiotlb=1 dummy_hcd.num=0";
+	bootargs = "earlycon console=ttyS1,115200n8 loop.max_part=7 loglevel=4 firmware_class.path=/odm/firmware,/vendor/firmware init=/init root=/dev/ram0 rw printk.devkmsg=on swiotlb=1 dummy_hcd.num=0";
 	bootargs_ext = "androidboot.hardware=X6525 androidboot.dtbo_idx=0";
 };
 
@@ -261,11 +262,11 @@
 			<&pll1 CLK_TWPLL_48M>, <&ext_26m>;
 		vddio-supply = <&vddcamio>;
 		vddcama-supply = <&vddcama0>;
-		dvdd-gpios = <&ap_gpio 11 0>;
+		vddcamd-supply = <&vddcamd0>;
 		vddcammot-supply = <&vddcammot>;
-		reset-gpios = <&ap_gpio 45 0>;
-		power-down-gpios = <&ap_gpio 47 0>;
-		sprd,phyid = <0>;
+		reset-gpios = <&ap_gpio 44 0>;
+		power-down-gpios = <&ap_gpio 46 0>;
+		sprd,phyid = <2>;
 		csi = <&csi0>;
 		power-domains = <&mm_domain>;
 	};
@@ -283,19 +284,13 @@
 		clock-names = "clk_src", "sensor_eb",
 			"clk_96m", "clk_76m8",
 			"clk_48m", "clk_26m";
-		clocks = <&mm_clk CLK_SENSOR1>, <&mm_gate CLK_MM_SENSOR1_EB>,
+		clocks = <&mm_clk CLK_SENSOR2>, <&mm_gate CLK_MM_SENSOR2_EB>,
 			<&pll1 CLK_TWPLL_96M>, <&pll1 CLK_TWPLL_76M8>,
 			<&pll1 CLK_TWPLL_48M>, <&ext_26m>;
-		vddio-supply = <&vddcamio>;
 		vddcama-supply = <&vddcama1>;
-		vddcamd-supply = <&vddcamd0>;
-		vddcammot-supply = <&vddcammot>;
-		avdd-gpios = <&ap_gpio 10 0>;
-		mot-gpios = <&ap_gpio 88 0>;
-		reset-gpios = <&ap_gpio 41 0>;
-		power-down-gpios = <&ap_gpio 40 0>;
-		sprd,phyid = <4>;
-		csi = <&csi1>;
+		fakeserial-gpios = <&ap_gpio 126 0>;
+		sprd,phyid = <3>;
+		csi = <&csi2>;
 		power-domains = <&mm_domain>;
 	};
 
@@ -309,13 +304,12 @@
 			<&pll1 CLK_TWPLL_96M>, <&pll1 CLK_TWPLL_76M8>,
 			<&pll1 CLK_TWPLL_48M>, <&ext_26m>;
 		vddio-supply = <&vddcamio>;
-		vddcama-supply = <&vddcama0>;
-		dvdd-gpios = <&ap_gpio 11 0>;
-		vddcammot-supply = <&vddcammot>;
-		reset-gpios = <&ap_gpio 44 0>;
-		power-down-gpios = <&ap_gpio 46 0>;
-		sprd,phyid = <2>;
-		csi = <&csi0>;
+		vddcama-supply = <&vddcama1>;
+		vddcamd-supply = <&vddcamd1>;
+		reset-gpios = <&ap_gpio 41 0>;
+		power-down-gpios = <&ap_gpio 40 0>;
+		sprd,phyid = <0>;
+		csi = <&csi1>;
 		power-domains = <&mm_domain>;
 	};
 };
@@ -365,9 +359,19 @@
 	#address-cells = <1>;
 	#size-cells = <0>;
 
+	flash_ic_aw36515: flash-ic@63 {
+		compatible = "sprd,flash-aw36515";
+		reg = <0x63>;
+		flash-ic = <36515>;
+		flash-idx = <4>;
+	};
+
 	flash_ic: flash_ic_ocp81375@64 {
 		compatible = "sprd,flash-ocp81375";
 		reg = <0x64>;
+		flash-ic = <81375>;
+		flash-idx = <4>;
+		flash-torch-en-gpios = <&ap_gpio 137 0>;
 		sprd,flash-ic = <81375>;
 		sprd,torch = <1>;
 		sprd,preflash = <1>;
