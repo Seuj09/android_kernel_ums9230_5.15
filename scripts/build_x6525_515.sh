@@ -981,6 +981,28 @@ CAM_SENSOR_DIR="$MODULES_DIR/common/camera/sensor"
 if [ -d "$CAM_SENSOR_DIR" ]; then
   sed -i 's|../../../../kernel5.15/kernel5.15/include/linux/hardware_info.h|linux/hardware_info.h|g' "$CAM_SENSOR_DIR/sprd_sensor_core.c" || true
   sed -i '/get_hardware_info_data(/d' "$CAM_SENSOR_DIR/sprd_sensor_core.c" || true
+  # X6525 stock Android 13 camera HAL uses enum sprd_sensor_vdd_e starting at 3300MV=0
+  # (6=1800MV, 12=CLOSED). Realme 5.15 prepended SPRD_SENSOR_VDD_3800MV=0, shifting every
+  # voltage by +1 (1.8V became 2.0V -> -EINVAL on vddcamio; CLOSED became 1.0V -> -EINVAL!).
+  python3 - "$CAM_SENSOR_DIR/sprd_sensor_core.h" "$CAM_SENSOR_DIR/sprd_sensor_core.c" <<'PYEOF'
+import sys
+p_h, p_c = sys.argv[1], sys.argv[2]
+
+sh = open(p_h, "r").read()
+old_enum = "\tSPRD_SENSOR_VDD_3800MV = 0,\n\tSPRD_SENSOR_VDD_3300MV,"
+new_enum = "\tSPRD_SENSOR_VDD_3300MV = 0,"
+if old_enum in sh:
+    sh = sh.replace(old_enum, new_enum, 1)
+    open(p_h, "w").write(sh)
+    print("Patched sprd_sensor_core.h: aligned enum sprd_sensor_vdd_e (3300MV=0, 1800MV=6, CLOSED=12)")
+
+sc = open(p_c, "r").read()
+old_case = "\tcase SPRD_SENSOR_VDD_3800MV:\n\t\tvolt_value = SPRD_SENSOR_VDD_3800MV_VAL;\n\t\tbreak;\n"
+if old_case in sc:
+    sc = sc.replace(old_case, "", 1)
+    open(p_c, "w").write(sc)
+    print("Patched sprd_sensor_core.c: removed shifted SPRD_SENSOR_VDD_3800MV case")
+PYEOF
 fi
 
 # 4d) Fix missing sound/usb header path for usb_offload

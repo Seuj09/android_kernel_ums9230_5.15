@@ -412,15 +412,22 @@
 
 &sound_vbc_v4_sprd_codec {
 	status = "okay";
+	sprd,spk-ext-pa-gpio = <&ap_gpio 113 0>;
+	sprd,spk-ext-pa-info = <0 0 13 0>;
 	sprd-audio-card,routing =
 		"HPMIC Pin", "HP Mic Jack",
 		"MIC Pin", "Mic Jack",
 		"MIC2 Pin", "Aux Mic Jack",
 		"HeadPhone Jack", "HP Pin",
+		"Ext Spk", "HP Pin",
+		"Ext Spk1", "HP Pin",
 		"Ext Spk", "SPK Pin",
+		"Ext Spk1", "SPK Pin",
 		"DMIC Pin", "DMic Jack",
 		"DMIC1 Pin", "DMic1 Jack",
-		"Ext Ear", "EAR Pin";
+		"Ext Ear", "EAR Pin",
+		"Ext Ear", "SPK Pin",
+		"Ext Ear", "HP Pin";
 
 	sprd-audio-card,dai-link@81 {
 		ignore-suspend = <1>;
