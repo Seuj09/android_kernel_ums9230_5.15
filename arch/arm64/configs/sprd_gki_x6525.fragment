@@ -310,7 +310,8 @@ CONFIG_WCN_SLP=y
 # CONFIG_WILC1000_SPI is not set
 # Disable ZRAM_DEDUP (eliminates per-bucket spinlocks/RB-tree stalls & ~25MB slab overhead under swap pressure)
 # CONFIG_ZRAM_DEDUP is not set
-# CONFIG_ZRAM_WRITEBACK is not set
+CONFIG_ZRAM_WRITEBACK=y
+CONFIG_ZRAM_MEMORY_TRACKING=y
 CONFIG_SUSPEND_SKIP_SYNC=y
 
 # DroidSpaces / Linux container runtime full support (safe: all modules rebuilt from source)
@@ -388,3 +389,22 @@ CONFIG_KSU_TRACEPOINT_HOOK=y
 # CONFIG_KSU_MANUAL_HOOK is not set
 # CONFIG_KSU_SUSFS is not set
 # CONFIG_KSU_DEBUG is not set
+
+# PulseCore v1.3.1 (Batch 1: Core + ThermFlow + MemPulse + IOFlow + PulseGuard)
+CONFIG_PULSECORE=y
+CONFIG_PULSECORE_THERMFLOW=y
+CONFIG_PULSECORE_MEMPULSE=y
+CONFIG_PULSECORE_IOFLOW=y
+CONFIG_PULSECORE_PULSEGUARD=y
+# Batch 2 & 3 subsystems enabled in subsequent batches for clean bisection
+# CONFIG_PULSECORE_FRAMEPULSE is not set
+# CONFIG_PULSECORE_MEMSCHED is not set
+# CONFIG_PULSECORE_BINDERPULSE is not set
+
+# Helix Tweaked 5.15 native upgrades (Batch 1: MM, Timer, I/O Writeback Throttling)
+CONFIG_LRU_GEN_ENABLED=y
+# CONFIG_INIT_ON_ALLOC_DEFAULT_ON is not set
+# CONFIG_HZ_250 is not set
+CONFIG_HZ_300=y
+CONFIG_BLK_WBT=y
+CONFIG_BLK_WBT_MQ=y

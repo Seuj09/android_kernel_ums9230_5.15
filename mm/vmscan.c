@@ -43,6 +43,7 @@
 #include <linux/memcontrol.h>
 #include <linux/migrate.h>
 #include <linux/delayacct.h>
+#include <linux/pulsecore.h>
 #include <linux/sysctl.h>
 #include <linux/oom.h>
 #include <linux/pagevec.h>
@@ -766,6 +767,11 @@ static unsigned long do_shrink_slab(struct shrink_control *shrinkctl,
 		delta = freeable >> priority;
 		delta *= 4;
 		do_div(delta, shrinker->seeks);
+#ifdef CONFIG_PULSECORE_MEMPULSE
+		if (delta > 1)
+			delta = pulsecore_mempulse_scale_slab_scan(delta,
+								   priority);
+#endif
 	} else {
 		/*
 		 * These objects don't require any IO to create. Trim
@@ -2846,6 +2852,9 @@ static void get_scan_count(struct lruvec *lruvec, struct scan_control *sc,
 	if (!current_is_kswapd())
 		swappiness = direct_vm_swappiness;
 	#endif
+#ifdef CONFIG_PULSECORE_MEMPULSE
+	swappiness = pulsecore_mempulse_effective_swappiness(swappiness);
+#endif
 
 	/* If we have no swap space, do not bother scanning anon pages. */
 	if (!sc->may_swap || !can_reclaim_anon_pages(memcg, pgdat->node_id, sc)) {
@@ -3112,7 +3121,11 @@ static int get_swappiness(struct lruvec *lruvec, struct scan_control *sc)
 		mem_cgroup_get_nr_swap_pages(memcg) <= 0)
 		return 0;
 
+#ifdef CONFIG_PULSECORE_MEMPULSE
+	return pulsecore_mempulse_effective_swappiness(mem_cgroup_swappiness(memcg));
+#else
 	return mem_cgroup_swappiness(memcg);
+#endif
 }
 
 static int get_nr_gens(struct lruvec *lruvec, int type)
@@ -4464,6 +4477,11 @@ static void lru_gen_age_node(struct pglist_data *pgdat, struct scan_control *sc)
 	bool success = false;
 	unsigned long min_ttl = READ_ONCE(lru_gen_min_ttl);
 
+#ifdef CONFIG_PULSECORE_MEMPULSE
+	min_ttl = msecs_to_jiffies(
+		pulsecore_mempulse_mglru_ttl_ms(jiffies_to_msecs(min_ttl)));
+#endif
+
 	VM_WARN_ON_ONCE(!current_is_kswapd());
 
 	sc->last_reclaimed = sc->nr_reclaimed;
@@ -4534,12 +4552,19 @@ void lru_gen_look_around(struct page_vma_mapped_walk *pvmw)
 	bool can_swap = !page_is_file_lru(page);
 	struct mem_cgroup *memcg = page_memcg(page);
 	struct pglist_data *pgdat = page_pgdat(page);
-	struct lruvec *lruvec = mem_cgroup_lruvec(memcg, pgdat);
-	DEFINE_MAX_SEQ(lruvec);
-	int old_gen, new_gen = lru_gen_from_seq(max_seq);
+	struct lruvec *lruvec;
+	unsigned long max_seq;
+	int old_gen, new_gen;
 
 	lockdep_assert_held(pvmw->ptl);
 	VM_WARN_ON_ONCE_PAGE(PageLRU(page), page);
+
+	if (IS_ENABLED(CONFIG_MEMCG) && !mem_cgroup_disabled() && !memcg)
+		return;
+
+	lruvec = mem_cgroup_lruvec(memcg, pgdat);
+	max_seq = READ_ONCE(lruvec->lrugen.max_seq);
+	new_gen = lru_gen_from_seq(max_seq);
 
 	if (spin_is_contended(pvmw->ptl))
 		return;
