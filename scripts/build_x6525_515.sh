@@ -74,6 +74,18 @@ MAKE_FLAGS=(
 
 mkdir -p "$OUT_DIR" "$DIST_DIR"/{boot,dtb,dtbo,vendor_dlkm,modules/all,modules/vendor_boot,modules/vendor_dlkm,logs}
 
+# Wire built-in ReSukiSU (KernelSU) into drivers/kernelsu before config/build
+if [ -d "$KERNEL_DIR/ReSukiSU/kernel" ]; then
+  echo "=== [0/6] Wiring built-in ReSukiSU into drivers/kernelsu ==="
+  ln -sfn ../ReSukiSU/kernel "$KERNEL_DIR/drivers/kernelsu"
+  if ! grep -q 'kernelsu' "$KERNEL_DIR/drivers/Makefile"; then
+    echo 'obj-$(CONFIG_KSU) += kernelsu/' >> "$KERNEL_DIR/drivers/Makefile"
+  fi
+  if ! grep -q 'drivers/kernelsu/Kconfig' "$KERNEL_DIR/drivers/Kconfig"; then
+    sed -i '$i source "drivers/kernelsu/Kconfig"' "$KERNEL_DIR/drivers/Kconfig"
+  fi
+fi
+
 echo "=== [1/6] Configuring kernel (gki_defconfig + sprd_gki_x6525.fragment, LTO=$LTO_MODE, CCACHE=$USE_CCACHE) ==="
 cd "$KERNEL_DIR"
 scripts/kconfig/merge_config.sh -O "$OUT_DIR" -m -r \
@@ -977,13 +989,75 @@ MODULE_DESCRIPTION("Goodix Fingerprint Platform Driver for Unisoc UMS9230 5.15")
 MODULE_LICENSE("GPL");
 EOF
 
+# 4c-2) Align camera stack ABI (isp2.6, sensor, cpp) to X6525 stock Android 13 HAL
+# Realme 5.15's cam_sys + sprd_camsys.h + sprd_isp_2v6.h + sprd_cpp.h + sprd_sensor.h
+# broke every camera ioctl struct size and removed 32-bit CONFIG_COMPAT sensor ioctls.
+# Stock X6525 kernel_transsion_ums9230 camera/core/isp2.6 already has native Linux 5.15
+# sprd_dmabuf + dma_heap porting built in (cam_kernel_adapt.h / cam_porting.c).
+TRANSSION_CAM_DIR="${TRANSSION_CAM_DIR:-$ROOT_DIR/transsion/kernel_modules/common/camera}"
+if [ -d "$TRANSSION_CAM_DIR/core/isp2.6" ]; then
+  echo "--- Overlaying stock X6525 isp2.6 / sensor / interface camera ABI ---"
+  rm -rf "$MODULES_DIR/common/camera/common" "$MODULES_DIR/common/camera/sensor"
+  cp -a "$TRANSSION_CAM_DIR/common" "$MODULES_DIR/common/camera/common"
+  cp -a "$TRANSSION_CAM_DIR/sensor" "$MODULES_DIR/common/camera/sensor"
+  cp -af "$TRANSSION_CAM_DIR/interface/"*.h "$MODULES_DIR/common/camera/interface/"
+  rm -rf "$MODULES_DIR/common/camera/core/isp2.6"
+  cp -a "$TRANSSION_CAM_DIR/core/isp2.6" "$MODULES_DIR/common/camera/core/isp2.6"
+  cp -af "$TRANSSION_CAM_DIR/core/Kbuild" "$MODULES_DIR/common/camera/core/Kbuild"
+  cp -af "$TRANSSION_CAM_DIR/core/Makefile" "$MODULES_DIR/common/camera/core/Makefile"
+
+  # Keep isp2.6 selected on kernel5.15 instead of overriding to cam_sys
+  sed -i '/ISP_DIR := cam_sys/d' "$MODULES_DIR/common/camera/core/Kbuild"
+
+  # Include <linux/sprd_dmabuf.h> + <linux/fcntl.h> for 5.15 sprd_dmabuf prototypes and O_RDWR|O_CLOEXEC
+  python3 - "$MODULES_DIR/common/camera/core/isp2.6/inc/cam_kernel_adapt.h" \
+            "$MODULES_DIR/common/camera/core/isp2.6/src/cam_porting.c" \
+            "$MODULES_DIR/common/camera/interface/cam_sys/sprd_cpp.h" <<'PYEOF'
+import sys
+p_adapt, p_port, p_cpp = sys.argv[1], sys.argv[2], sys.argv[3]
+
+s = open(p_adapt, "r").read()
+s = s.replace("#include <uapi/linux/sprd_dmabuf.h>", "#include <linux/fcntl.h>\n#include <linux/sprd_dmabuf.h>")
+open(p_adapt, "w").write(s)
+
+p = open(p_port, "r").read()
+old_ion = """struct dma_buf * cam_ion_alloc(size_t len, unsigned int heap_id_mask,
+\t\t\t\t\tunsigned int flags)
+{
+\treturn ion_alloc(len, heap_id_mask, flags);
+}"""
+new_ion = """struct dma_buf * cam_ion_alloc(size_t len, unsigned int heap_id_mask,
+\t\t\t\t\tunsigned int flags)
+{
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))
+\treturn NULL;
+#else
+\treturn ion_alloc(len, heap_id_mask, flags);
+#endif
+}"""
+if old_ion in p:
+    p = p.replace(old_ion, new_ion, 1)
+elif "return ion_alloc(len, heap_id_mask, flags);" in p:
+    p = p.replace("return ion_alloc(len, heap_id_mask, flags);",
+                  "#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))\n\treturn NULL;\n#else\n\treturn ion_alloc(len, heap_id_mask, flags);\n#endif", 1)
+open(p_port, "w").write(p)
+
+# Align sprd_cpp_addr in interface/cam_sys/sprd_cpp.h too (5.4 uses unsigned int y/u/v)
+c = open(p_cpp, "r").read()
+old_addr = "struct sprd_cpp_addr {\n\tunsigned long long y;\n\tunsigned long long u;\n\tunsigned long long v;\n\tint mfd[3];\n};"
+new_addr = "struct sprd_cpp_addr {\n\tunsigned int y;\n\tunsigned int u;\n\tunsigned int v;\n\tunsigned int mfd[3];\n};"
+if old_addr in c:
+    c = c.replace(old_addr, new_addr, 1)
+    open(p_cpp, "w").write(c)
+    print("Aligned struct sprd_cpp_addr to X6525 5.4 ABI in interface/cam_sys/sprd_cpp.h")
+PYEOF
+fi
+
 CAM_SENSOR_DIR="$MODULES_DIR/common/camera/sensor"
 if [ -d "$CAM_SENSOR_DIR" ]; then
-  sed -i 's|../../../../kernel5.15/kernel5.15/include/linux/hardware_info.h|linux/hardware_info.h|g' "$CAM_SENSOR_DIR/sprd_sensor_core.c" || true
+  sed -i '/hardware_info\.h/d' "$CAM_SENSOR_DIR/sprd_sensor_core.c" || true
   sed -i '/get_hardware_info_data(/d' "$CAM_SENSOR_DIR/sprd_sensor_core.c" || true
-  # X6525 stock Android 13 camera HAL uses enum sprd_sensor_vdd_e starting at 3300MV=0
-  # (6=1800MV, 12=CLOSED). Realme 5.15 prepended SPRD_SENSOR_VDD_3800MV=0, shifting every
-  # voltage by +1 (1.8V became 2.0V -> -EINVAL on vddcamio; CLOSED became 1.0V -> -EINVAL!).
+  # Guard against Realme's shifted enum if stock sensor overlay wasn't present
   python3 - "$CAM_SENSOR_DIR/sprd_sensor_core.h" "$CAM_SENSOR_DIR/sprd_sensor_core.c" <<'PYEOF'
 import sys
 p_h, p_c = sys.argv[1], sys.argv[2]
@@ -1583,7 +1657,7 @@ OPTIONAL_EXT_MODULES=(
   "common/camera/flash/aw36515"
   "common/camera/flash/ocp81375"
   "common/camera/sensor"
-  "common/camera/cam_sys"
+  "common/camera/core"
 )
 
 # Accumulate extra Module.symvers across dependent external modules

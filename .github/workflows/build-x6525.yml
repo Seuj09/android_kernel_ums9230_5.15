@@ -53,6 +53,24 @@ jobs:
           path: companion
           fetch-depth: 1
 
+      - name: Checkout stock X6525 camera sources (isp2.6 / sensor / UAPI ABI)
+        uses: actions/checkout@v4
+        with:
+          repository: Seuj09/kernel_transsion_ums9230
+          ref: master
+          path: transsion
+          fetch-depth: 1
+          sparse-checkout: |
+            kernel_modules/common/camera
+
+      - name: Checkout ReSukiSU (full git history for version detection)
+        uses: actions/checkout@v4
+        with:
+          repository: ReSukiSU/ReSukiSU
+          ref: main
+          path: common/ReSukiSU
+          fetch-depth: 0
+
       - name: Link companion bsp/modules and kernel5.15 layout
         run: |
           ln -sfn "$GITHUB_WORKSPACE/companion/bsp/modules" "$GITHUB_WORKSPACE/modules"
@@ -114,6 +132,7 @@ jobs:
           ROOT_DIR: ${{ github.workspace }}
           KERNEL_DIR: ${{ github.workspace }}/common
           MODULES_DIR: ${{ github.workspace }}/modules
+          TRANSSION_CAM_DIR: ${{ github.workspace }}/transsion/kernel_modules/common/camera
           CLANG_DIR: ${{ github.workspace }}/clang
           MKDTBOIMG: ${{ github.workspace }}/tools/mkdtboimg.py
           LTO_MODE: ${{ inputs.lto || 'thin' }}
