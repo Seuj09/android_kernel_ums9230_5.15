@@ -19,8 +19,12 @@
  *
  *  Adaptive scheduling granularity, math enhancements by Peter Zijlstra
  *  Copyright (C) 2007 Red Hat, Inc., Peter Zijlstra
+ *
+ *  Burst-Oriented Response Enhancer (BORE) CPU Scheduler
+ *  Copyright (C) 2021-2024 Masahito Suzuki <firelzrd@gmail.com>
  */
 #include "sched.h"
+#include <linux/pulsecore.h>
 
 #include <trace/hooks/sched.h>
 
@@ -88,6 +92,91 @@ unsigned int sysctl_sched_wakeup_granularity			= 1000000UL;
 static unsigned int normalized_sysctl_sched_wakeup_granularity	= 1000000UL;
 
 const_debug unsigned int sysctl_sched_migration_cost	= 500000UL;
+
+#ifdef CONFIG_SCHED_BORE
+uint __read_mostly sched_bore                   = 1;
+uint __read_mostly sched_burst_smoothness_long  = 1;
+uint __read_mostly sched_burst_smoothness_short = 0;
+uint __read_mostly sched_burst_penalty_offset   = 22;
+uint __read_mostly sched_burst_penalty_scale    = 1280;
+
+#define MAX_BURST_PENALTY (39U << 2)
+
+static inline u32 log2plus1_u64_u32f8(u64 v)
+{
+	u32 msb = fls64(v);
+	s32 excess_bits = msb - 9;
+	u8 fractional = (0 <= excess_bits) ? v >> excess_bits : v << -excess_bits;
+	return (msb << 8) | fractional;
+}
+
+static inline u32 calc_burst_penalty(u64 burst_time)
+{
+	u32 greed, tolerance, penalty, scaled_penalty;
+
+	greed = log2plus1_u64_u32f8(burst_time);
+	tolerance = sched_burst_penalty_offset << 8;
+	penalty = max(0, (s32)greed - (s32)tolerance);
+	scaled_penalty = (penalty * sched_burst_penalty_scale) >> 16;
+
+	return min(MAX_BURST_PENALTY, scaled_penalty);
+}
+
+static void update_burst_score(struct sched_entity *se)
+{
+	struct task_struct *p;
+	u8 prio, prev_prio, new_prio;
+
+	if (!entity_is_task(se))
+		return;
+	p = task_of(se);
+	if (task_has_idle_policy(p) || p->static_prio < MAX_RT_PRIO)
+		return;
+	prio = p->static_prio - MAX_RT_PRIO;
+	prev_prio = min(39, prio + se->burst_score);
+
+	if (!sched_bore) {
+		se->burst_time = 0;
+		se->curr_burst_penalty = 0;
+		se->prev_burst_penalty = 0;
+		se->burst_penalty = 0;
+		se->burst_score = 0;
+		if (prev_prio != prio)
+			reweight_task(p, prio);
+		return;
+	}
+
+	se->burst_score = se->burst_penalty >> 2;
+
+	new_prio = min(39, prio + se->burst_score);
+	if (new_prio != prev_prio)
+		reweight_task(p, new_prio);
+}
+
+static void update_burst_penalty(struct sched_entity *se)
+{
+	se->curr_burst_penalty = calc_burst_penalty(se->burst_time);
+	se->burst_penalty = max(se->prev_burst_penalty, se->curr_burst_penalty);
+	update_burst_score(se);
+}
+
+static inline u32 binary_smooth(u32 new, u32 old)
+{
+	int increment = new - old;
+	return (0 <= increment) ?
+		old + (increment >> (int)sched_burst_smoothness_long) :
+		old - (-increment >> (int)sched_burst_smoothness_short);
+}
+
+static void restart_burst(struct sched_entity *se)
+{
+	se->burst_penalty = se->prev_burst_penalty =
+		binary_smooth(se->curr_burst_penalty, se->prev_burst_penalty);
+	se->curr_burst_penalty = 0;
+	se->burst_time = 0;
+	update_burst_score(se);
+}
+#endif /* CONFIG_SCHED_BORE */
 
 int sched_thermal_decay_shift;
 static int __init setup_sched_thermal_decay_shift(char *str)
@@ -852,7 +941,34 @@ static void update_curr(struct cfs_rq *cfs_rq)
 	curr->sum_exec_runtime += delta_exec;
 	schedstat_add(cfs_rq->exec_clock, delta_exec);
 
-	curr->vruntime += calc_delta_fair(delta_exec, curr);
+#ifdef CONFIG_SCHED_BORE
+	if (sched_bore) {
+		curr->burst_time += delta_exec;
+		update_burst_penalty(curr);
+	}
+	{
+		u64 vdelta = max(1ULL, calc_delta_fair(delta_exec, curr));
+
+#ifdef CONFIG_PULSECORE_MEMSCHED
+		if (entity_is_task(curr))
+			vdelta = pulsecore_memsched_scale_vruntime(
+				task_of(curr), vdelta,
+				sched_bore ? curr->burst_time : delta_exec);
+#endif
+		curr->vruntime += vdelta;
+	}
+#else
+	{
+		u64 vdelta = calc_delta_fair(delta_exec, curr);
+
+#ifdef CONFIG_PULSECORE_MEMSCHED
+		if (entity_is_task(curr))
+			vdelta = pulsecore_memsched_scale_vruntime(
+				task_of(curr), vdelta, delta_exec);
+#endif
+		curr->vruntime += vdelta;
+	}
+#endif
 	update_min_vruntime(cfs_rq);
 
 	if (entity_is_task(curr)) {
@@ -4368,6 +4484,11 @@ place_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int initial)
 		if (sched_feat(GENTLE_FAIR_SLEEPERS))
 			thresh >>= 1;
 
+#ifdef CONFIG_PULSECORE_MEMSCHED
+		if (entity_is_task(se))
+			thresh = pulsecore_memsched_scale_sleep_thresh(
+				task_of(se), thresh, sysctl_sched_latency);
+#endif
 		vruntime -= thresh;
 	}
 
@@ -5935,6 +6056,15 @@ static void dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
 
 	util_est_dequeue(&rq->cfs, p);
 
+#ifdef CONFIG_SCHED_BORE
+	if (task_sleep) {
+		cfs_rq = cfs_rq_of(se);
+		if (cfs_rq->curr == se)
+			update_curr(cfs_rq);
+		restart_burst(se);
+	}
+#endif
+
 	for_each_sched_entity(se) {
 		cfs_rq = cfs_rq_of(se);
 		dequeue_entity(cfs_rq, se, flags);
@@ -7403,6 +7533,26 @@ wakeup_preempt_entity(struct sched_entity *curr, struct sched_entity *se)
 	return 0;
 }
 
+#ifdef CONFIG_PULSECORE_MEMSCHED
+static int
+wakeup_preempt_entity_tasks(struct sched_entity *curr, struct sched_entity *se,
+			    struct task_struct *curr_t,
+			    struct task_struct *wakee_t)
+{
+	s64 gran, vdiff = curr->vruntime - se->vruntime;
+
+	if (vdiff <= 0)
+		return -1;
+
+	gran = wakeup_gran(se);
+	gran = pulsecore_memsched_scale_wakeup_gran(curr_t, wakee_t, gran);
+	if (vdiff > gran)
+		return 1;
+
+	return 0;
+}
+#endif
+
 static void set_last_buddy(struct sched_entity *se)
 {
 	for_each_sched_entity(se) {
@@ -7490,6 +7640,11 @@ static void check_preempt_wakeup(struct rq *rq, struct task_struct *p, int wake_
 	if (unlikely(p->policy != SCHED_NORMAL) || !sched_feat(WAKEUP_PREEMPTION))
 		return;
 
+#ifdef CONFIG_PULSECORE_MEMSCHED
+	if (!pulsecore_memsched_allow_preempt(p, curr))
+		return;
+#endif
+
 	find_matching_se(&se, &pse);
 	BUG_ON(!pse);
 
@@ -7513,7 +7668,11 @@ static void check_preempt_wakeup(struct rq *rq, struct task_struct *p, int wake_
 	if (ignore)
 		return;
 
+#ifdef CONFIG_PULSECORE_MEMSCHED
+	if (wakeup_preempt_entity_tasks(se, pse, curr, p) == 1) {
+#else
 	if (wakeup_preempt_entity(se, pse) == 1) {
+#endif
 		/*
 		 * Bias pick_next to pick the sched entity that is
 		 * triggering this preemption.
@@ -7758,24 +7917,31 @@ static void yield_task_fair(struct rq *rq)
 	/*
 	 * Are we the only task in the tree?
 	 */
+#ifndef CONFIG_SCHED_BORE
 	if (unlikely(rq->nr_running == 1))
 		return;
 
 	clear_buddies(cfs_rq, se);
+#endif
 
-	if (curr->policy != SCHED_BATCH) {
-		update_rq_clock(rq);
-		/*
-		 * Update run-time statistics of the 'current'.
-		 */
-		update_curr(cfs_rq);
-		/*
-		 * Tell update_rq_clock() that we've just updated,
-		 * so we don't do microscopic update in schedule()
-		 * and double the fastpath cost.
-		 */
-		rq_clock_skip_update(rq);
-	}
+	update_rq_clock(rq);
+	/*
+	 * Update run-time statistics of the 'current'.
+	 */
+	update_curr(cfs_rq);
+#ifdef CONFIG_SCHED_BORE
+	restart_burst(se);
+	if (unlikely(rq->nr_running == 1))
+		return;
+
+	clear_buddies(cfs_rq, se);
+#endif
+	/*
+	 * Tell update_rq_clock() that we've just updated,
+	 * so we don't do microscopic update in schedule()
+	 * and double the fastpath cost.
+	 */
+	rq_clock_skip_update(rq);
 
 	set_skip_buddy(se);
 }
@@ -8173,6 +8339,20 @@ int can_migrate_task(struct task_struct *p, struct lb_env *env)
 		schedstat_inc(p->se.statistics.nr_failed_migrations_running);
 		return 0;
 	}
+
+#ifdef CONFIG_PULSECORE_MEMSCHED
+	if (arch_scale_cpu_capacity(env->src_cpu) >
+	    arch_scale_cpu_capacity(env->dst_cpu) &&
+	    env->src_rq->nr_running <= 2 &&
+	    env->sd->nr_balance_failed == 0) {
+		s64 delta = rq_clock_task(env->src_rq) - p->se.exec_start;
+		u64 delta_ns = (delta > 0) ? (u64)delta : 0ULL;
+
+		if (pulsecore_memsched_anchor_big(p, env->idle != CPU_NOT_IDLE,
+						  delta_ns))
+			return 0;
+	}
+#endif
 
 	/*
 	 * Aggressive migration if:
@@ -11491,6 +11671,9 @@ static void task_fork_fair(struct task_struct *p)
 		update_curr(cfs_rq);
 		se->vruntime = curr->vruntime;
 	}
+#ifdef CONFIG_SCHED_BORE
+	update_burst_score(se);
+#endif
 	place_entity(cfs_rq, se, 1);
 
 	if (sysctl_sched_child_runs_first && curr && entity_before(curr, se)) {

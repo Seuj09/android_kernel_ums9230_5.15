@@ -53,11 +53,11 @@ extern void minidump_update_current_stack(int cpu, struct pt_regs *regs);
 extern int sprd_dump_io_init(void);
 extern void sprd_dump_io_exit(void);
 #else
-static int sprd_dump_io_init(void)
+static inline int sprd_dump_io_init(void)
 {
 	return -EINVAL;
 }
-static void sprd_dump_io_exit(void) {}
+static inline void sprd_dump_io_exit(void) {}
 #endif
 #else
 static int minidump_add_section(const char *name, int size, struct seq_buf **save_buf)

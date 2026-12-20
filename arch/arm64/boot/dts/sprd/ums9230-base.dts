@@ -88,6 +88,11 @@
 		compatible = "sprd,dmabuf";
 	};
 
+	/* Compatibility stub so stock 5.4 DTBO overlays referencing &ion (e.g. FreeYond M5A) merge cleanly */
+	ion: ion {
+		status = "disabled";
+	};
+
 	display-subsystem {
 		compatible = "sprd,display-subsystem";
 		ports = <&dpu_port>;
@@ -271,14 +276,6 @@
 
 };
 
-&adi_bus {
-	sprd,psci-reboot = <1>;
-};
-
-&pmic_pwroff {
-	sprd,psci-poweroff = <1>;
-};
-
 &uart0 {
 	status = "okay";
 };
@@ -292,6 +289,8 @@
 };
 
 &vsp {
+	/* Match stock Transsion X6525/X6528/M5A VSP HAL (SHARKL5Pro = 19, not SHARKL6 = 20) */
+	sprd,video_ip_version = <19>;
 	status = "okay";
 };
 
@@ -308,6 +307,8 @@
 };
 
 &iommu_jpg {
+	/* Match stock Transsion X6525 512 MB JPG IOVA window */
+	iova-size = <0x20000000>;
 	status = "okay";
 };
 
@@ -380,7 +381,7 @@
 	sprd,phy-delay-mmc-hs400es = <0x40 0x80 0x3d 0x3d>;
 	sprd,phy-delay-mmc-hs400 = <0x3f 0xb5 0x3d 0x3d>;
 	sprd,phy-delay-mmc-hs200 = <0x7f 0xb5 0xb5 0xb5>;
-	sprd,phy-delay-mmc-ddr52 = <0x3e 0x29 0x20 0x20>;
+	sprd,phy-delay-mmc-ddr52 = <0x3e 0x6a 0x48 0x48>;
 	sprd,phy-delay-mmc-highspeed = <0x60 0x2e 0x2c 0x2c>;
 	vmmc-supply = <&vddemmccore>;
 	voltage-ranges = <3000 3000>;
@@ -396,7 +397,7 @@
 	no-sdio;
 	no-sd;
 	status = "okay";
-	supports-swcq;
+	/delete-property/ supports-swcq;
 };
 
 &sc2730_pmic {
@@ -416,6 +417,28 @@
 	clr-offset = <0x2000>;
 	lrdat-sel = <0x1>;
 	power-domains = <&agdsp_domain>;
+};
+
+/*
+ * Enable shared UMS9230 board nodes and match stock LK AGDSP load address
+ * (0x89000000, 6 MiB) in base DTB so stock 5.4 OEM-signed DTBOs (e.g.
+ * FreeYond M5A, which omit 5.15-only agdsp_domain and /battery+/charger-manager
+ * status="okay") probe audio and charging cleanly.
+ */
+&agdsp_domain {
+	status = "okay";
+};
+
+&audiodsp_reserved {
+	reg = <0x0 0x89000000 0x0 0x00600000>;
+};
+
+&bat {
+	status = "okay";
+};
+
+&cm {
+	status = "okay";
 };
 
 &spi0 {

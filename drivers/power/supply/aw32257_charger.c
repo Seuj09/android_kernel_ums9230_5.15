@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0：
 // Copyright (C) 2021 Spreadtrum Communications Inc.
 
+#include <linux/extcon.h>
 #include <linux/i2c.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -21,6 +22,7 @@
 #include <linux/acpi.h>
 #include <linux/gpio.h>
 #include <linux/of_gpio.h>
+#include <linux/pulsecore.h>
 #include <uapi/linux/usb/charger.h>
 
 /* timeout for resetting chip timer */
@@ -134,7 +136,7 @@
 
 #define CONFIG_CHARGE_PD   1
 #ifdef CONFIG_CHARGE_PD
-int chg_pd_gpio;
+int chg_pd_gpio = -EINVAL;
 #endif
 
 #define AW32257_WAKE_UP_MS                 2000
@@ -244,6 +246,7 @@ struct aw32257_device {
 	struct extcon_dev *edev;
 	struct power_supply_desc charger_desc;
 	struct delayed_work otg_work;
+	struct delayed_work wdt_work;
 	struct work_struct work;
 	struct mutex lock;
 	struct regmap *pmic;
@@ -256,7 +259,12 @@ struct aw32257_device {
 	u32 charger_pd;
 	u32 charger_pd_mask;
 	u32 limit;
+	int target_ichg_uA;
+	int target_ilim_uA;
+	int target_vreg_uV;
 	bool charging;
+	bool bypass_charging;
+	bool otg_enabled;
 };
 
 static DEFINE_MUTEX(aw32257_i2c_mutex);
@@ -269,7 +277,8 @@ static int chg_pd_notify(struct notifier_block *this, unsigned long code,
 	case SYS_DOWN:
 	case SYS_HALT:
 	case SYS_POWER_OFF:
-		gpio_set_value(chg_pd_gpio, 0);
+		if (gpio_is_valid(chg_pd_gpio))
+			gpio_set_value(chg_pd_gpio, 0);
 		break;
 	default:
 		break;
@@ -985,7 +994,7 @@ void aw32257_set_otg_pl(struct aw32257_device *bq, unsigned int val)
 
 	ret = aw32257_i2c_write_mask(bq, (unsigned char)(aw32257_CON2),
 				     (unsigned char)(val),
-				     (unsigned char)(CON2_OTG_PL_MASK),
+				     (unsigned char)(CON2_OTG_PL_MASK << CON2_OTG_PL_SHIFT),
 				     (unsigned char)(CON2_OTG_PL_SHIFT));
 	if (ret)
 		dev_err(bq->dev, "set_otg_pl failed\n");
@@ -1006,12 +1015,22 @@ void aw32257_set_otg_en(struct aw32257_device *bq, unsigned int val)
 static int aw32257_enable_otg(struct aw32257_device *bq, bool en)
 {
 	if (en) {
+#ifdef CONFIG_CHARGE_PD
+		if (gpio_is_valid(chg_pd_gpio))
+			gpio_set_value(chg_pd_gpio, 0);
+#endif
+		aw32257_exec_command(bq, AW32257_TIMER_RESET);
+		aw32257_exec_command(bq, AW32257_HIGH_IMPEDANCE_DISABLE);
 		aw32257_set_opa_mode(bq, 1);
 		aw32257_set_otg_pl(bq, 1);
 		aw32257_set_otg_en(bq, 1);
 	} else {
-		aw32257_i2c_write_mask(bq, 0x01, 0x30, 0xff, 0x00);
-		aw32257_i2c_write_mask(bq, 0x02, 0x8e, 0xff, 0x00);
+		aw32257_set_opa_mode(bq, 0);
+		aw32257_set_otg_en(bq, 0);
+#ifdef CONFIG_CHARGE_PD
+		if (!bq->charging && gpio_is_valid(chg_pd_gpio))
+			gpio_set_value(chg_pd_gpio, 1);
+#endif
 	}
 	return 0;
 }
@@ -1021,14 +1040,27 @@ static void aw32257_charger_otg_work(struct work_struct *work)
 	struct delayed_work *dwork = to_delayed_work(work);
 	struct aw32257_device *info = container_of(dwork,
 					struct aw32257_device, otg_work);
-	bool otg_valid = extcon_get_state(info->edev, EXTCON_USB);
+	bool otg_valid;
 	int retry = 0;
 
+	if (!info->otg_enabled)
+		return;
+
+	/* Feed 32s hardware safety timer so boost mode does not time out */
+	aw32257_exec_command(info, AW32257_TIMER_RESET);
+
+	if (IS_ERR_OR_NULL(info->edev)) {
+		if (aw32257_exec_command(info, AW32257_BOOST_MODE_STATUS) <= 0)
+			aw32257_enable_otg(info, true);
+		goto out;
+	}
+
+	otg_valid = extcon_get_state(info->edev, EXTCON_USB);
 	if (otg_valid)
 		goto out;
 
 	do {
-		aw32257_enable_otg(info, 1);
+		aw32257_enable_otg(info, true);
 		otg_valid = extcon_get_state(info->edev, EXTCON_USB);
 	} while (!otg_valid && retry++ < AW32257_OTG_RETRY_TIMES);
 
@@ -1050,14 +1082,18 @@ static int aw32257_otg_charger_enable_otg(struct regulator_dev *dev)
 	 * Disable charger detection function in case
 	 * affecting the OTG timing sequence.
 	 */
-	ret = regmap_update_bits(info->pmic, info->charger_detect,
-				 BIT_DP_DM_BC_ENB, BIT_DP_DM_BC_ENB);
-	if (ret) {
-		dev_err(info->dev, "failed to disable bc1.2 detect function.\n");
-		return ret;
+	if (info->pmic && info->charger_detect) {
+		ret = regmap_update_bits(info->pmic, info->charger_detect,
+					 BIT_DP_DM_BC_ENB, BIT_DP_DM_BC_ENB);
+		if (ret) {
+			dev_err(info->dev, "failed to disable bc1.2 detect function.\n");
+			return ret;
+		}
 	}
 
-	aw32257_enable_otg(info, 1);
+	cancel_delayed_work_sync(&info->wdt_work);
+	info->otg_enabled = true;
+	aw32257_enable_otg(info, true);
 
 	schedule_delayed_work(&info->otg_work,
 			      msecs_to_jiffies(AW32257_OTG_VALID_MS));
@@ -1069,22 +1105,22 @@ static int aw32257_otg_charger_disable_otg(struct regulator_dev *dev)
 {
 	struct aw32257_device *info = rdev_get_drvdata(dev);
 
+	info->otg_enabled = false;
 	cancel_delayed_work_sync(&info->otg_work);
-	aw32257_enable_otg(info, 0);
+	aw32257_enable_otg(info, false);
 	/* Enable charger detection function to identify the charger type */
-	return regmap_update_bits(info->pmic, info->charger_detect,
-							  BIT_DP_DM_BC_ENB, 0);
+	if (info->pmic && info->charger_detect)
+		return regmap_update_bits(info->pmic, info->charger_detect,
+					  BIT_DP_DM_BC_ENB, 0);
+
+	return 0;
 }
 
 static int aw32257_otg_charger_vbus_is_enabled(struct regulator_dev *dev)
 {
 	struct aw32257_device *info = rdev_get_drvdata(dev);
-	int ret;
 
-	ret = aw32257_i2c_read_mask(info, aw32257_CON1,
-					CON0_OTG_MASK, CON1_OTG_SHIFT);
-
-	return ret;
+	return aw32257_exec_command(info, AW32257_BOOST_MODE_STATUS);
 }
 
 static const struct regulator_ops aw32257_otg_charger_vbus_ops = {
@@ -1165,29 +1201,146 @@ static bool aw32257_charger_is_bat_present(struct aw32257_device *info)
 	return present;
 }
 
-static int aw32257_charger_start_charge(struct aw32257_device *info)
+static int aw32257_default_ilim_uA(struct aw32257_device *info)
+{
+	if (info->target_ilim_uA > 100000)
+		return info->target_ilim_uA;
+
+	if (info->usb_phy) {
+		switch (info->usb_phy->chg_type) {
+		case DCP_TYPE:
+		case CDP_TYPE:
+			return 1800000;
+		case SDP_TYPE:
+			return 500000;
+		default:
+			break;
+		}
+	}
+
+	return info->limit > 500 ? 1800000 : 500000;
+}
+
+static int aw32257_apply_charge_regs(struct aw32257_device *info)
 {
 	int ret;
+	int ilim = aw32257_default_ilim_uA(info);
+	int ichg = info->target_ichg_uA > 0 ? info->target_ichg_uA : 1200000;
+	int vreg = info->target_vreg_uV > 0 ? info->target_vreg_uV :
+		   (info->init_data.battery_regulation_voltage ?
+		    info->init_data.battery_regulation_voltage * 1000 : 4400000);
+
+	/* Kick 32s hardware safety timer first */
+	aw32257_exec_command(info, AW32257_TIMER_RESET);
+	aw32257_exec_command(info, AW32257_HIGH_IMPEDANCE_DISABLE);
+	aw32257_set_current_limit(info, ilim);
+	aw32257_set_battery_regulation_voltage(info, vreg);
+	aw32257_set_charge_current(info, ichg);
+	if (info->init_data.termination_current > 0)
+		aw32257_set_termination_current(info,
+						info->init_data.termination_current);
+
+	if (info->bypass_charging) {
+		/* Hardware Bypass Charging: USB powers VSYS (HZ=0), battery charge paused (CE=1) */
+		aw32257_exec_command(info, AW32257_CHARGER_DISABLE);
+		return 0;
+	}
+
+	aw32257_exec_command(info, AW32257_CHARGER_ENABLE);
 
 	ret = regmap_update_bits(info->pmic, info->charger_pd,
 				 info->charger_pd_mask, 0);
 	if (ret)
 		dev_err(info->dev, "enable charge failed\n");
 
-	dev_dbg(info->dev, "bq start charge\n");
-
 #ifdef CONFIG_CHARGE_PD
-	gpio_set_value(chg_pd_gpio, 0);
-#else
-	aw32257_exec_command(info, AW32257_CHARGER_ENABLE);
+	if (gpio_is_valid(chg_pd_gpio))
+		gpio_set_value(chg_pd_gpio, 0);
 #endif
 
 	return ret;
 }
 
+static void aw32257_wdt_work(struct work_struct *work)
+{
+	struct delayed_work *dwork = to_delayed_work(work);
+	struct aw32257_device *info =
+		container_of(dwork, struct aw32257_device, wdt_work);
+	int cur_ilim, chg_en, fault;
+
+	if (!info->charging || !info->limit || info->otg_enabled)
+		return;
+
+	aw32257_exec_command(info, AW32257_TIMER_RESET);
+
+	if (info->bypass_charging) {
+		/* Keep USB input active (HZ=0) & battery charging paused (CE=1) */
+		aw32257_exec_command(info, AW32257_HIGH_IMPEDANCE_DISABLE);
+		aw32257_exec_command(info, AW32257_CHARGER_DISABLE);
+		schedule_delayed_work(&info->wdt_work,
+				      msecs_to_jiffies(AW32257_TIMER_TIMEOUT * 1000));
+		return;
+	}
+
+	/* Detect AW32257 register reset after brief VBUS dip (cable wiggle) */
+	cur_ilim = aw32257_get_current_limit(info);
+	chg_en = aw32257_exec_command(info, AW32257_CHARGER_STATUS);
+	fault = aw32257_exec_command(info, AW32257_FAULT_STATUS);
+
+	if (cur_ilim <= 100 || chg_en == 0 || fault != 0) {
+		dev_info(info->dev,
+			 "recovering charger after VBUS glitch (ilim=%dmA chg_en=%d fault=%d)\n",
+			 cur_ilim, chg_en, fault);
+		aw32257_apply_charge_regs(info);
+	}
+
+	schedule_delayed_work(&info->wdt_work,
+			      msecs_to_jiffies(AW32257_TIMER_TIMEOUT * 1000));
+}
+
+static int aw32257_charger_start_charge(struct aw32257_device *info)
+{
+	int ret;
+
+	dev_dbg(info->dev, "bq start charge\n");
+	ret = aw32257_apply_charge_regs(info);
+
+	/* Feed 32s hardware watchdog and recover from brief VBUS dips */
+	mod_delayed_work(system_wq, &info->wdt_work,
+			 msecs_to_jiffies(AW32257_TIMER_TIMEOUT * 1000));
+
+	return ret;
+}
+
+static int aw32257_set_bypass_charging(void *data, bool enable)
+{
+	struct aw32257_device *info = data;
+
+	mutex_lock(&info->lock);
+	info->bypass_charging = enable;
+	if (info->limit > 0) {
+		if (enable) {
+			aw32257_exec_command(info, AW32257_TIMER_RESET);
+			aw32257_exec_command(info, AW32257_HIGH_IMPEDANCE_DISABLE);
+			aw32257_exec_command(info, AW32257_CHARGER_DISABLE);
+			mod_delayed_work(system_wq, &info->wdt_work,
+					 msecs_to_jiffies(AW32257_TIMER_TIMEOUT * 1000));
+		} else if (info->charging) {
+			aw32257_charger_start_charge(info);
+		}
+	}
+	mutex_unlock(&info->lock);
+
+	if (info->charger)
+		power_supply_changed(info->charger);
+	return 0;
+}
+
 static void aw32257_charger_stop_charge(struct aw32257_device *info)
 {
 	int ret;
+
+	cancel_delayed_work(&info->wdt_work);
 
 	ret = regmap_update_bits(info->pmic, info->charger_pd,
 				 info->charger_pd_mask,
@@ -1197,7 +1350,8 @@ static void aw32257_charger_stop_charge(struct aw32257_device *info)
 
 	dev_dbg(info->dev, "bq stop charge\n");
 #ifdef CONFIG_CHARGE_PD
-	gpio_set_value(chg_pd_gpio, 1);
+	if (!info->otg_enabled && gpio_is_valid(chg_pd_gpio))
+		gpio_set_value(chg_pd_gpio, 1);
 #else
 	aw32257_exec_command(info, AW32257_CHARGER_DISABLE);
 #endif
@@ -1263,7 +1417,7 @@ static int aw32257_charger_set_status(struct aw32257_device *info,
 	if (!val && info->charging) {
 		aw32257_charger_stop_charge(info);
 		info->charging = false;
-	} else if (val && !info->charging) {
+	} else if (val) {
 		ret = aw32257_charger_start_charge(info);
 		if (ret)
 			dev_err(info->dev, "start charge failed\n");
@@ -1433,6 +1587,9 @@ static int aw32257_property_is_writeable(struct power_supply *psy,
 	switch (psp) {
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE_MAX:
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
+	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
+	case POWER_SUPPLY_PROP_CALIBRATE:
+	case POWER_SUPPLY_PROP_PRESENT:
 	case POWER_SUPPLY_PROP_STATUS:
 			ret = 1;
 			break;
@@ -1453,9 +1610,16 @@ static int aw32257_power_supply_set_property(struct power_supply *psy,
 
 	switch (psp) {
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
+		bq->target_ichg_uA = val->intval;
 		ret = aw32257_set_charge_current(bq, val->intval);
 		if (ret < 0)
 			dev_err(bq->dev, "set charge current failed\n");
+		break;
+	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
+		bq->target_ilim_uA = val->intval;
+		ret = aw32257_set_current_limit(bq, val->intval);
+		if (ret < 0)
+			dev_err(bq->dev, "set input current limit failed\n");
 		break;
 	case POWER_SUPPLY_PROP_STATUS:
 		ret = aw32257_charger_set_status(bq, val->intval);
@@ -1463,9 +1627,19 @@ static int aw32257_power_supply_set_property(struct power_supply *psy,
 			dev_err(bq->dev, "set charge status failed\n");
 		break;
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE_MAX:
+		bq->target_vreg_uV = val->intval;
 		ret = aw32257_set_battery_regulation_voltage(bq, val->intval);
 		if (ret < 0)
 			dev_err(bq->dev, "set regulation voltage failed\n");
+		break;
+	case POWER_SUPPLY_PROP_CALIBRATE:
+		/* Used by 5.15 charger-manager to feed charger watchdog */
+		if (bq->charging)
+			aw32257_apply_charge_regs(bq);
+		else
+			aw32257_exec_command(bq, AW32257_TIMER_RESET);
+		break;
+	case POWER_SUPPLY_PROP_PRESENT:
 		break;
 	default:
 		return -EINVAL;
@@ -1489,34 +1663,50 @@ static int aw32257_power_supply_get_property(struct power_supply *psy,
 		else
 			val->intval = POWER_SUPPLY_STATUS_DISCHARGING;
 		break;
+	case POWER_SUPPLY_PROP_CHARGE_TYPE:
+		val->intval = bq->charging ? POWER_SUPPLY_CHARGE_TYPE_FAST :
+					     POWER_SUPPLY_CHARGE_TYPE_NONE;
+		break;
 	case POWER_SUPPLY_PROP_MODEL_NAME:
 		val->strval = bq->model;
+		break;
+	case POWER_SUPPLY_PROP_MANUFACTURER:
+		val->strval = "Awinic";
+		break;
+	case POWER_SUPPLY_PROP_SCOPE:
+		val->intval = POWER_SUPPLY_SCOPE_SYSTEM;
+		break;
+	case POWER_SUPPLY_PROP_TEMP_ALERT_MAX:
+		val->intval = 600;
+		break;
+	case POWER_SUPPLY_PROP_PRECHARGE_CURRENT:
+		val->intval = 128000;
+		break;
+	case POWER_SUPPLY_PROP_CHARGE_TERM_CURRENT:
+		val->intval = bq->init_data.termination_current;
 		break;
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
 		if (!bq->charging) {
 			val->intval = 0;
 		} else {
 			cur = aw32257_get_charge_current(bq);
-			val->intval = cur * 1000;
+			val->intval = cur > 0 ? cur * 1000 : 0;
 		}
+		break;
+	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX:
+		val->intval = 1800000;
+		break;
+	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE:
+	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE_MAX:
+		cur = aw32257_get_battery_regulation_voltage(bq);
+		val->intval = cur > 0 ? cur * 1000 : 4400000;
 		break;
 	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
 		if (!bq->charging) {
 			val->intval = 0;
 		} else {
-			switch (bq->usb_phy->chg_type) {
-			case SDP_TYPE:
-				val->intval = bq->cur.sdp_cur;
-				break;
-			case DCP_TYPE:
-				val->intval = bq->cur.dcp_cur;
-				break;
-			case CDP_TYPE:
-				val->intval = bq->cur.cdp_cur;
-				break;
-			default:
-				val->intval = bq->cur.unknown_cur;
-			}
+			cur = aw32257_get_current_limit(bq);
+			val->intval = cur > 0 ? cur * 1000 : aw32257_default_ilim_uA(bq);
 		}
 		break;
 	case POWER_SUPPLY_PROP_ONLINE:
@@ -1527,13 +1717,8 @@ static int aw32257_power_supply_get_property(struct power_supply *psy,
 		val->intval = online;
 		break;
 	case POWER_SUPPLY_PROP_HEALTH:
-		if (bq->charging) {
-			val->intval = 0;
-		} else {
-			aw32257_charger_get_health(bq, &health);
-			val->intval = health;
-		}
-
+		aw32257_charger_get_health(bq, &health);
+		val->intval = health;
 		break;
 	case POWER_SUPPLY_PROP_USB_TYPE:
 		type = bq->usb_phy->chg_type;
@@ -2010,17 +2195,15 @@ static int aw32257_probe(struct i2c_client *client,
 		goto error_1;
 	}
 
-	ret = aw32257_charger_register_vbus_regulator(bq);
-	if (ret) {
-		dev_err(bq->dev, "failed to register vbus regulator.\n");
-		goto error_1;
-	}
-
 	bq->edev = extcon_get_edev_by_phandle(bq->dev, 0);
 	if (IS_ERR(bq->edev)) {
-		dev_err(bq->dev, "failed to find vbus extcon device.\n");
-		ret = PTR_ERR(bq->edev);
-		goto error_1;
+		if (PTR_ERR(bq->edev) == -EPROBE_DEFER) {
+			ret = -EPROBE_DEFER;
+			goto error_1;
+		}
+		dev_warn(bq->dev, "failed to find vbus extcon device (%ld), continuing\n",
+			 PTR_ERR(bq->edev));
+		bq->edev = NULL;
 	}
 
 	regmap_np = of_find_compatible_node(NULL, NULL, "sprd,sc27xx-syscon");
@@ -2076,6 +2259,7 @@ static int aw32257_probe(struct i2c_client *client,
 	mutex_init(&bq->lock);
 	INIT_WORK(&bq->work, aw32257_charger_work);
 	INIT_DELAYED_WORK(&bq->otg_work, aw32257_charger_otg_work);
+	INIT_DELAYED_WORK(&bq->wdt_work, aw32257_wdt_work);
 
 	bq->charger_desc.name = id->name;
 
@@ -2113,6 +2297,12 @@ static int aw32257_probe(struct i2c_client *client,
 
 	aw32257_charger_stop_charge(bq);
 
+	ret = aw32257_charger_register_vbus_regulator(bq);
+	if (ret) {
+		dev_err(bq->dev, "failed to register vbus regulator.\n");
+		goto error_3;
+	}
+
 	device_init_wakeup(bq->dev, true);
 	bq->usb_notify.notifier_call = aw32257_charger_usb_change;
 	ret = usb_register_notifier(bq->usb_phy, &bq->usb_notify);
@@ -2124,6 +2314,7 @@ static int aw32257_probe(struct i2c_client *client,
 	aw32257_set_termination_current(bq, bq->init_data.termination_current);
 
 	aw32257_charger_detect_status(bq);
+	pulsecore_register_bypass_charging_cb(aw32257_set_bypass_charging, bq);
 
 	dev_info(dev, "driver registered suc\n");
 	return 0;
@@ -2141,9 +2332,12 @@ static int aw32257_remove(struct i2c_client *client)
 {
 	struct aw32257_device *bq = i2c_get_clientdata(client);
 
+	pulsecore_unregister_bypass_charging_cb(bq);
 	if (bq->usb_notify.notifier_call)
 		usb_unregister_notifier(bq->usb_phy, &bq->usb_notify);
 
+	cancel_delayed_work_sync(&bq->otg_work);
+	cancel_delayed_work_sync(&bq->wdt_work);
 	aw32257_sysfs_exit(bq);
 	aw32257_power_supply_exit(bq);
 

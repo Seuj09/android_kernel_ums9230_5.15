@@ -30,6 +30,7 @@
 #include <trace/hooks/sched.h>
 #include <trace/hooks/dtask.h>
 #include <trace/hooks/cgroup.h>
+#include <linux/pulsecore.h>
 
 /*
  * Export tracepoints that act as a bare tracehook (ie: have no trace event
@@ -1229,6 +1230,10 @@ int tg_nop(struct task_group *tg, void *data)
 }
 #endif
 
+#ifdef CONFIG_SCHED_BORE
+extern uint sched_bore;
+#endif
+
 static void set_load_weight(struct task_struct *p, bool update_load)
 {
 	int prio = p->static_prio - MAX_RT_PRIO;
@@ -1248,6 +1253,10 @@ static void set_load_weight(struct task_struct *p, bool update_load)
 	 * weight
 	 */
 	if (update_load && p->sched_class == &fair_sched_class) {
+#ifdef CONFIG_SCHED_BORE
+		if (sched_bore)
+			prio = min(39, prio + (int)p->se.burst_score);
+#endif
 		reweight_task(p, prio);
 	} else {
 		load->weight = scale_load(sched_prio_to_weight[prio]);
@@ -4329,6 +4338,47 @@ int wake_up_state(struct task_struct *p, unsigned int state)
 }
 EXPORT_SYMBOL(wake_up_state);
 
+#ifdef CONFIG_SCHED_BORE
+static void __init sched_init_bore(void)
+{
+	init_task.se.burst_time = 0;
+	init_task.se.prev_burst_penalty = 0;
+	init_task.se.curr_burst_penalty = 0;
+	init_task.se.burst_penalty = 0;
+	init_task.se.burst_score = 0;
+}
+
+static inline void sched_fork_bore(struct task_struct *p)
+{
+	p->se.burst_time = 0;
+	p->se.prev_burst_penalty = 0;
+	p->se.curr_burst_penalty = 0;
+	p->se.burst_penalty = 0;
+	p->se.burst_score = 0;
+}
+
+static void sched_post_fork_bore(struct task_struct *p)
+{
+	struct task_struct *parent;
+
+	if (!sched_bore)
+		return;
+	if (p->sched_class != &fair_sched_class)
+		return;
+	/*
+	 * tasklist_lock is already dropped here, so real_parent can be
+	 * reassigned and freed under us without the RCU read lock.
+	 */
+	rcu_read_lock();
+	parent = rcu_dereference(p->real_parent);
+	if (parent) {
+		p->se.prev_burst_penalty = READ_ONCE(parent->se.burst_penalty);
+		p->se.burst_penalty = p->se.prev_burst_penalty;
+	}
+	rcu_read_unlock();
+}
+#endif /* CONFIG_SCHED_BORE */
+
 /*
  * Perform scheduler related setup for a newly forked process p.
  * p is forked by current.
@@ -4345,6 +4395,9 @@ static void __sched_fork(unsigned long clone_flags, struct task_struct *p)
 	p->se.prev_sum_exec_runtime	= 0;
 	p->se.nr_migrations		= 0;
 	p->se.vruntime			= 0;
+#ifdef CONFIG_SCHED_BORE
+	sched_fork_bore(p);
+#endif
 	INIT_LIST_HEAD(&p->se.group_node);
 
 #ifdef CONFIG_FAIR_GROUP_SCHED
@@ -4585,6 +4638,9 @@ void sched_cgroup_fork(struct task_struct *p, struct kernel_clone_args *kargs)
 void sched_post_fork(struct task_struct *p)
 {
 	uclamp_post_fork(p);
+#ifdef CONFIG_SCHED_BORE
+	sched_post_fork_bore(p);
+#endif
 }
 
 unsigned long to_ratio(u64 period, u64 runtime)
@@ -4615,6 +4671,9 @@ void wake_up_new_task(struct task_struct *p)
 	struct rq_flags rf;
 	struct rq *rq;
 
+#ifdef CONFIG_PULSECORE_FRAMEPULSE
+	pulsecore_framepulse_on_fork(current, p);
+#endif
 	trace_android_rvh_wake_up_new_task(p);
 
 	raw_spin_lock_irqsave(&p->pi_lock, rf.flags);
@@ -5430,6 +5489,10 @@ void scheduler_tick(void)
 	thermal_pressure = arch_scale_thermal_pressure(cpu_of(rq));
 	update_thermal_load_avg(rq_clock_thermal(rq), rq, thermal_pressure);
 	curr->sched_class->task_tick(rq, curr, 0);
+#if defined(CONFIG_PSI) && defined(CONFIG_PULSECORE_MEMSCHED)
+	if (unlikely(curr->in_memstall))
+		pulsecore_memsched_on_memstall_tick();
+#endif
 	if (sched_feat(LATENCY_WARN))
 		resched_latency = cpu_resched_latency(rq);
 	calc_global_load_tick(rq);
@@ -9572,6 +9635,11 @@ void __init sched_init(void)
 {
 	unsigned long ptr = 0;
 	int i;
+
+#ifdef CONFIG_SCHED_BORE
+	sched_init_bore();
+	pr_info("BORE (Burst-Oriented Response Enhancer) CPU Scheduler modification 5.1.0 by Masahito Suzuki\n");
+#endif
 
 	/* Make sure the linker didn't screw up */
 	BUG_ON(&idle_sched_class + 1 != &fair_sched_class ||

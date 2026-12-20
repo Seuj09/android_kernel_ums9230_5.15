@@ -101,8 +101,11 @@ obj-$(CONFIG_CHARGER_AW32257)	+= aw32257_charger.o
 obj-$(CONFIG_CHARGER_SC2720)	+= sc2720_charger.o
 obj-$(CONFIG_CHARGER_SC2721)	+= sc2721_charger.o
 obj-$(CONFIG_CHARGER_SC2731)	+= sc2731_charger.o
-obj-$(CONFIG_FUEL_GAUGE_SC27XX)	+= sc27xx_fuel_gauge.o
-sc27xx_fuel_gauge-objs := sprd_fuel_gauge_core.o sprd_sc27xx_fuel_gauge.o  unisoc_battery.o sprd_battery_info.o
+obj-$(CONFIG_FUEL_GAUGE_SC27XX)	+= sc27xx_fuel_gauge.o sprd_battery_info.o
+sc27xx_fuel_gauge-objs := sprd_fuel_gauge_core.o sprd_sc27xx_fuel_gauge.o
+ifdef CONFIG_OPLUS_CHG
+sc27xx_fuel_gauge-objs += unisoc_battery.o
+endif
 obj-$(CONFIG_FUEL_GAUGE_UMP96XX)	+= ump96xx_fuel_gauge.o sprd_battery_info.o
 ump96xx_fuel_gauge-objs := sprd_fuel_gauge_core.o sprd_ump96xx_fuel_gauge.o
 obj-$(CONFIG_CHARGER_FAN54015)	+= fan54015-charger.o
@@ -128,3 +131,4 @@ obj-$(CONFIG_WIRELESS_CHARGER_NU1619)	+= nu1619_wireless_charger.o
 obj-$(CONFIG_WIRELESS_CHARGER_SY65153)	+= sy65153_wireless_charger.o
 obj-$(CONFIG_CHARGER_ETA6937)	+= eta6937-charger.o
 obj-$(CONFIG_CHARGER_SGM41512) += sgm41512_chg.o
+obj-$(CONFIG_CHARGER_SC76930)	+= sc76930_charger.o

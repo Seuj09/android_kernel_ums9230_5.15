@@ -124,6 +124,7 @@ static int sprd_uid_remove(struct platform_device *pdev)
 
 static const struct of_device_id sprd_uid_of_match[] = {
 	{.compatible = "sprd,uid"},
+	{.compatible = "sprd-uid"},
 	{},
 };
 

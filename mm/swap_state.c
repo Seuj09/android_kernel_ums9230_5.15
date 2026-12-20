@@ -22,6 +22,7 @@
 #include <linux/swap_slots.h>
 #include <linux/huge_mm.h>
 #include <linux/shmem_fs.h>
+#include <linux/pulsecore.h>
 #include "internal.h"
 
 /*
@@ -575,9 +576,13 @@ static unsigned long swapin_nr_pages(unsigned long offset)
 {
 	static unsigned long prev_offset;
 	unsigned int hits, pages, max_pages;
+	unsigned int cluster = READ_ONCE(page_cluster);
 	static atomic_t last_readahead_pages;
 
-	max_pages = 1 << READ_ONCE(page_cluster);
+#ifdef CONFIG_PULSECORE_MEMPULSE
+	cluster = pulsecore_mempulse_swap_cluster(current, cluster);
+#endif
+	max_pages = 1 << min_t(unsigned int, cluster, SWAP_RA_ORDER_CEILING);
 	if (max_pages <= 1)
 		return 1;
 
@@ -718,12 +723,15 @@ static void swap_ra_info(struct vm_fault *vmf,
 	unsigned long start, end;
 	pte_t *pte, *orig_pte;
 	unsigned int max_win, hits, prev_win, win, left;
+	unsigned int cluster = READ_ONCE(page_cluster);
 #ifndef CONFIG_64BIT
 	pte_t *tpte;
 #endif
 
-	max_win = 1 << min_t(unsigned int, READ_ONCE(page_cluster),
-			     SWAP_RA_ORDER_CEILING);
+#ifdef CONFIG_PULSECORE_MEMPULSE
+	cluster = pulsecore_mempulse_swap_cluster(current, cluster);
+#endif
+	max_win = 1 << min_t(unsigned int, cluster, SWAP_RA_ORDER_CEILING);
 	if (max_win == 1) {
 		ra_info->win = 1;
 		return;

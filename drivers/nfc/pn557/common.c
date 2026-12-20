@@ -22,7 +22,6 @@
 #include <linux/delay.h>
 #include <linux/sprd_pmic.h>
 #include "common_ese.h"
-#include <linux/hardware_info.h>
 
 //unsigned int    refout_num = 4;
 //unsigned int    refout_state_off = 0;
@@ -33,21 +32,11 @@ int nfc_parse_dt(struct device *dev, struct platform_configs *nfc_configs,
 {
 	struct device_node *np = dev->of_node;
 	struct platform_gpio *nfc_gpio = &nfc_configs->gpio;
-        const char *nfcinfo_name = NULL;
-        int ret;
 
 	if (!np) {
 		pr_err("%s: nfc of_node NULL\n", __func__);
 		return -EINVAL;
 	}
-
-        ret = of_property_read_string(np,"compatible",&nfcinfo_name);
-        pr_err("%s: chip type %s\n", __func__,nfcinfo_name);
-        if(0 == ret){
-            get_hardware_info_data(HWID_NFC,nfcinfo_name);
-        }else{
-            pr_err("%s: read hardware_info_data fail\n", __func__);
-        }
 
 	nfc_gpio->irq = -EINVAL;
 	nfc_gpio->dwl_req = -EINVAL;
@@ -64,11 +53,13 @@ int nfc_parse_dt(struct device *dev, struct platform_configs *nfc_configs,
 		}
 		pr_info("%s: irq %d\n", __func__, nfc_gpio->irq);
 	}
-        nfc_gpio->clk_irq = of_get_named_gpio(np, DTS_CLK_GPIO_STR, 0);
-        if ((!gpio_is_valid(nfc_gpio->clk_irq))) {
-                pr_err("%s: clk irq gpio invalid %d\n", __func__, nfc_gpio->clk_irq);
-                return nfc_gpio->clk_irq;
-        }
+	nfc_gpio->clk_irq = of_get_named_gpio(np, DTS_CLK_GPIO_STR, 0);
+	if (!gpio_is_valid(nfc_gpio->clk_irq))
+		nfc_gpio->clk_irq = of_get_named_gpio(np, "nxp,clkreq-gpio", 0);
+	if ((!gpio_is_valid(nfc_gpio->clk_irq))) {
+		pr_err("%s: clk irq gpio invalid %d\n", __func__, nfc_gpio->clk_irq);
+		return nfc_gpio->clk_irq;
+	}
 	nfc_gpio->ven = of_get_named_gpio(np, DTS_VEN_GPIO_STR, 0);
 	if ((!gpio_is_valid(nfc_gpio->ven))) {
 		pr_err("%s: ven gpio invalid %d\n", __func__, nfc_gpio->ven);

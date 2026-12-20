@@ -18,6 +18,7 @@
 #include <linux/sched/loadavg.h>
 #include <linux/sched/stat.h>
 #include <linux/math64.h>
+#include <linux/pulsecore.h>
 
 #define BUCKETS 12
 #define INTERVAL_SHIFT 3
@@ -267,12 +268,24 @@ static int menu_select(struct cpuidle_driver *drv, struct cpuidle_device *dev,
 {
 	struct menu_device *data = this_cpu_ptr(&menu_devices);
 	s64 latency_req = cpuidle_governor_latency_req(dev->cpu);
+#ifdef CONFIG_PULSECORE_FRAMEPULSE
+	unsigned int fp_cap = pulsecore_framepulse_idle_latency_cap_us();
+#endif
 	unsigned int predicted_us;
 	u64 predicted_ns;
 	u64 interactivity_req;
 	unsigned int nr_iowaiters;
 	ktime_t delta, delta_tick;
 	int i, idx;
+
+#ifdef CONFIG_PULSECORE_FRAMEPULSE
+	if (fp_cap) {
+		s64 fp_cap_ns = (s64)fp_cap * NSEC_PER_USEC;
+
+		if (latency_req > fp_cap_ns)
+			latency_req = fp_cap_ns;
+	}
+#endif
 
 	if (data->needs_update) {
 		menu_update(drv, dev);

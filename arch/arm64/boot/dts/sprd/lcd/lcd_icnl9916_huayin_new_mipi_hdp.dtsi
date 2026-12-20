@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Auto-extracted bit-exact from FreeYond M5A stock dtbo.img entry[1] (lcd_icnl9916_huayin_new_mipi_hdp) */
+
+/ {
+	fragment {
+		target-path = "/";
+		__overlay__ {
+			lcds {
+				lcd_icnl9916_huayin_new_mipi_hdp: lcd_icnl9916_huayin_new_mipi_hdp {
+					sprd,dsi-work-mode = <1>;
+					sprd,dsi-color-format = "rgb888";
+					sprd,dsi-lane-number = <4>;
+					sprd,phy-bit-clock = <1105000>;
+					sprd,phy-escape-clock = <20000>;
+					sprd,esd-check-enable = <1>;
+					sprd,esd-check-mode = <1>;
+					sprd,esd-check-period = <2000>;
+					sprd,width-mm = <68>;
+					sprd,height-mm = <151>;
+					sprd,reset-on-sequence = <1 5 0 10 1 20>;
+					sprd,reset-off-sequence = <1 10>;
+					sprd,initial-command = [
+						39 00 00 03 F0 5A 59
+						39 00 00 03 F1 A5 A6
+						39 00 00 02 D4 31
+						39 00 00 05 C0 40 93 00 1F
+						39 00 00 21 C1 10 20 20 2C 04 4B 4B 04 4C 06 22 70 30 20 07 11 84 4C 00 93 13 63 00 00 00 00 00 00 00 00 00 00
+						39 00 00 02 C2 00
+						39 00 00 09 C3 06 00 FF 00 FF 40 4D 01
+						39 00 00 21 C4 04 33 B8 40 C0 BC 00 A0 00 00 00 26 48 91 B3 75 00 04 E0 20 F0 00 00 00 00 00 00 00 00 00 00 00
+						39 00 00 21 C5 03 23 96 C8 32 00 05 02 12 0C 04 32 3F 08 01 10 0C 1F C8 00 0A 14 01 14 38 7F 00 00 00 00 00 00
+						39 00 00 21 C6 89 24 17 2B 2B 28 3F 03 16 16 00 01 40 00 98 98 60 80 1B 00 00 00 00 00 00 00 00 00 00 00 00 00
+						39 00 00 21 CA 01 40 00 19 46 94 41 8F 33 11 50 50 5A 5A 64 64 32 32 11 00 01 01 0A 05 22 00 05 00 00 64 3C 04
+						39 00 00 21 B2 03 02 97 98 99 99 8B 01 49 65 71 65 71 65 71 65 71 65 71 65 71 00 00 00 00 55 55 10 20 11 00 00
+						39 00 00 0C B3 F3 01 01 15 95 76 00 00 71 00 00
+						39 00 00 21 B6 00 04 06 00 00 00 00 00 00 C1 00 2A 1A 18 16 14 12 10 0E 0C 0A 28 60 FF FC 00 00 00 00 00 00 00
+						39 00 00 21 B7 00 05 07 00 00 00 00 00 00 C1 00 2B 1B 19 17 15 13 11 0F 0D 0B 29 60 FF FC 00 00 00 00 00 00 00
+						39 00 00 21 B9 00 55 55 55 55 55 55 55 55 55 55 55 50 AA AA AA AA AA A0 AA AA AA AA AA A0 00 00 00 00 00 00 00
+						39 00 00 09 BB 01 02 03 0A 04 13 14 52
+						39 00 00 21 BC 00 00 00 00 04 00 FF F0 0B 33 50 5B 33 33 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+						39 00 00 07 BD A1 A2 52 2E 00 8F
+						39 00 00 11 BE 0C 88 43 38 33 00 00 38 00 B2 AF B2 AF 00 00 33
+						39 00 00 0A BF 0C 19 0C 19 00 11 04 18 50
+						39 00 00 21 C7 76 54 32 22 23 45 67 76 30 76 54 32 22 23 45 67 76 30 31 00 01 FF FF 00 DC DC 40 00 00 00 00 00
+						39 00 00 21 80 FF F6 EA E2 DB D6 D1 CD C9 BE B5 A5 99 8F 87 7F 76 75 6C 63 59 4E 40 2E 24 19 16 13 0F 0C 08 04
+						39 00 00 21 81 FF F6 EA E2 DB D6 D1 CD C9 BE B5 A5 99 8F 87 7F 76 75 6C 63 59 4E 40 2E 24 19 16 13 0F 0C 08 04
+						39 00 00 21 82 FF F6 EA E2 DB D6 D1 CD C9 BE B5 A5 99 8F 87 7F 76 75 6C 63 59 4E 40 2E 24 19 16 13 0F 0C 08 04
+						39 00 00 0E 83 01 01 00 01 00 01 00 02 00 02 00 02 00
+						39 00 00 1C 84 14 89 C3 A6 7A 90 A4 A9 70 14 89 C3 A6 7A 90 A4 A9 70 14 89 C3 A6 7A 90 A4 A9 70
+						39 00 00 03 FB 5E 40
+						39 00 00 04 C8 47 00 48
+						39 00 00 03 35 00 00
+						39 00 00 03 F1 5A 59
+						39 00 00 03 F0 A5 A6
+						39 78 00 03 11 00 00
+						39 0A 00 03 29 00 00
+						39 00 00 03 6D 02 00
+						];
+					sprd,sleep-in-command = [
+						39 00 00 03 F0 5A 59
+						39 00 00 03 F1 A5 A6
+						39 00 00 09 BB 01 02 03 0A 04 13 14 00
+						39 00 00 03 F1 5A 59
+						39 00 00 03 F0 A5 A6
+						39 00 00 03 6D 25 00
+						39 0A 00 03 28 00 00
+						39 78 00 03 10 00 00
+						];
+					sprd,sleep-out-command = [
+						39 78 00 03 11 00 00
+						39 0A 00 03 29 00 00
+						39 00 00 03 6D 02 00
+						];
+
+					display-timings {
+						native-mode = <&lcd_icnl9916_huayin_new_mipi_hdp_timing0>;
+
+						lcd_icnl9916_huayin_new_mipi_hdp_timing0: timing0 {
+							clock-frequency = <153600000>;
+							hactive = <720>;
+							vactive = <1612>;
+							hback-porch = <160>;
+							hfront-porch = <75>;
+							vback-porch = <32>;
+							vfront-porch = <1020>;
+							hsync-len = <4>;
+							vsync-len = <4>;
+						};
+
+						lcd_icnl9916_huayin_new_mipi_hdp_timing1: timing1 {
+							clock-frequency = <153600000>;
+							hactive = <720>;
+							vactive = <1612>;
+							hback-porch = <75>;
+							hfront-porch = <75>;
+							vback-porch = <32>;
+							vfront-porch = <300>;
+							hsync-len = <4>;
+							vsync-len = <4>;
+						};
+					};
+				};
+			};
+		};
+	};
+};

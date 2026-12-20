@@ -122,6 +122,8 @@ struct sprd_sip_svc_dvfs_ops {
 	int (*freq_get)(u32 cluster, u64 *freq);
 	int (*pair_get)(u32 cluster, u32 index, u64 *freq, u64 *vol);
 	int (*pmic_set)(u32 cluster, u32 num);
+	int (*bin_set)(u32 cluster, u32 bin);
+	int (*version_set)(u32 cluster, u64 *ver);
 	int (*dvfs_init)(u32 flag, u32 flag2, u32 flag3);
 	int (*dvfs_debug_init)(void);
 };

@@ -1721,7 +1721,7 @@ static void sprd_fgu_uusoc_algo(struct sprd_fgu_data *data, int *uusoc_mah)
 }
 #endif
 
-static int data_average_method(int data)
+static int __maybe_unused data_average_method(int data)
 {
 	int avgdata;//,i;
 	static int sum = 0,Index=0,flag=0;
@@ -5089,6 +5089,11 @@ static int sprd_fgu_parse_sprd_battery_info(struct sprd_fgu_data *data,
 		} else {
 			data->total_mah = data->charge_full_mah;
 		}
+	} else if (data->design_mah > 0) {
+		data->charge_full_mah = data->design_mah;
+		data->total_mah = data->design_mah;
+		dev_info(data->dev, "fallback total_mah/charge_full_mah to design_mah = %d\n",
+			 data->total_mah);
 	} else {
 		dev_warn(data->dev, "no fgu charge_full_uah support\n");
 	}

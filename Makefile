@@ -713,6 +713,19 @@ CFLAGS_GCOV	+= -fno-tree-loop-im
 endif
 export CFLAGS_GCOV
 
+CFLAGS_PGO_CLANG := -fprofile-generate -mllvm -vp-static-alloc=true -mllvm -runtime-counter-relocation=false
+export CFLAGS_PGO_CLANG
+
+ifdef PGO_PROFILE_FILE
+ifeq ($(KBUILD_EXTMOD),)
+KBUILD_CFLAGS	+= -fprofile-use=$(PGO_PROFILE_FILE) \
+		   -Wno-profile-instr-unprofiled \
+		   -Wno-profile-instr-out-of-date \
+		   -Wno-backend-plugin \
+		   $(call cc-option,-mllvm -hot-cold-split=true)
+endif
+endif
+
 # The arch Makefiles can override CC_FLAGS_FTRACE. We may also append it later.
 ifdef CONFIG_FUNCTION_TRACER
   CC_FLAGS_FTRACE := -pg
@@ -992,8 +1005,15 @@ else
 CC_FLAGS_LTO	+= -fvisibility=default
 endif
 
-# Limit inlining across translation units to reduce binary size
+# Limit inlining across translation units to reduce binary size.
+# When PGO is active, allow ThinLTO to import hot cross-TU callees (cold
+# functions are already pruned by PGO profile summary) for near-Full-LTO gains
+# without exceeding 16GB CI runner RAM.
+ifdef PGO_PROFILE_FILE
+KBUILD_LDFLAGS += -mllvm -import-instr-limit=40
+else
 KBUILD_LDFLAGS += -mllvm -import-instr-limit=5
+endif
 
 # Check for frame size exceeding threshold during prolog/epilog insertion
 # when using lld < 13.0.0.
@@ -1179,9 +1199,9 @@ export INSTALL_DTBS_PATH ?= $(INSTALL_PATH)/dtbs/$(KERNELRELEASE)
 MODLIB	= $(INSTALL_MOD_PATH)/lib/modules/$(KERNELRELEASE)
 export MODLIB
 
-#ifdef OPLUS_FEATURE_CHG_BASIC
+ifdef CONFIG_OPLUS_CHG
 KBUILD_CFLAGS += -DOPLUS_FEATURE_CHG_BASIC
-#endif
+endif
 
 PHONY += prepare0
 

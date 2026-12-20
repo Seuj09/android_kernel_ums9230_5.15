@@ -5,8 +5,67 @@
 #include "sprd-cpufreq-v2.h"
 #include <linux/delay.h>
 #include <linux/jiffies.h>
+#include <linux/nvmem-consumer.h>
 #include <linux/pm_qos.h>
 #include <linux/thermal.h>
+
+static char *dvfs_version = "none";
+module_param(dvfs_version, charp, 0444);
+MODULE_PARM_DESC(dvfs_version, "Optional Unisoc SIP DVFS chip version string (default none; T616 causes early boot hang on T606 EL3)");
+
+static int dvfs_version_ret_c0 = -999;
+static int dvfs_version_ret_c1 = -999;
+static unsigned int opp_max_uv_c0;
+static unsigned int opp_max_uv_c1;
+static bool honest_t606_cap = true;
+static int t606_capped = -1;
+module_param(dvfs_version_ret_c0, int, 0444);
+module_param(dvfs_version_ret_c1, int, 0444);
+module_param(opp_max_uv_c0, uint, 0444);
+module_param(opp_max_uv_c1, uint, 0444);
+module_param(honest_t606_cap, bool, 0444);
+MODULE_PARM_DESC(honest_t606_cap, "Cap visual-only >1612MHz OPP entries on T606 silicon so cpufreq/EAS match real hardware PLL");
+module_param(t606_capped, int, 0444);
+
+#define SPRD_T606_REAL_MAX_HZ	1612000000ULL
+
+static bool sprd_is_t606_silicon(void)
+{
+	struct device_node *np;
+	const char *str = NULL;
+
+	if (!honest_t606_cap)
+		return false;
+
+	if (likely(t606_capped >= 0))
+		return t606_capped > 0;
+
+	t606_capped = 0;
+
+	np = of_find_node_by_path("/hwfeature/auto");
+	if (!IS_ERR_OR_NULL(np)) {
+		str = of_get_property(np, "efuse", NULL);
+		if (str && !strncmp(str, "T606", 4))
+			t606_capped = 1;
+		of_node_put(np);
+	}
+
+	if (!t606_capped) {
+		np = of_find_node_by_path("/chosen");
+		if (!IS_ERR_OR_NULL(np)) {
+			if (!of_property_read_string(np, "bootargs", &str) &&
+			    str && strstr(str, "androidboot.auto.efuse=T606"))
+				t606_capped = 1;
+			of_node_put(np);
+		}
+	}
+
+	if (t606_capped)
+		pr_info("T606 silicon detected: capping visual-only OPP entries to honest %lluHz\n",
+			SPRD_T606_REAL_MAX_HZ);
+
+	return t606_capped > 0;
+}
 
 #define low_check(temp)		((int)(temp) < (int)DVFS_TEMP_LOW_LIMIT)
 #define upper_check(temp)	((int)(temp) >= (int)DVFS_TEMP_UPPER_LIMIT)
@@ -14,7 +73,7 @@
 
 #define ON_BOOST		0
 #define OUT_BOOST		1
-#define SPRD_CPUFREQ_BOOST_DURATION	(60ul * HZ)
+#define SPRD_CPUFREQ_BOOST_DURATION	(35ul * HZ) /* PulseCore: 35s boot boost (no prolonged 1950MHz heat soak) */
 #define SPRD_DVFS_DEBUG_MAGIC		(0x5A)
 
 struct cluster_prop {
@@ -78,6 +137,40 @@ static int sprd_cpufreq_boost_judge(struct cpufreq_policy *policy)
 	}
 
 	return ON_BOOST;
+}
+
+static int sprd_nvmem_info_read(struct device_node *node, const char *name, u32 *value)
+{
+	struct nvmem_cell *cell;
+	void *buf;
+	size_t len = 0;
+	int ret = 0;
+
+	cell = of_nvmem_cell_get(node, name);
+	if (IS_ERR(cell)) {
+		ret = PTR_ERR(cell);
+		if (ret == -EPROBE_DEFER)
+			pr_warn("cell '%s' for cpufreq not ready, retry\n", name);
+		else
+			pr_warn("failed to get nvmem cell '%s' (%d)\n", name, ret);
+		return ret;
+	}
+
+	buf = nvmem_cell_read(cell, &len);
+	if (IS_ERR(buf)) {
+		nvmem_cell_put(cell);
+		return PTR_ERR(buf);
+	}
+
+	*value = 0;
+	if (len > sizeof(u32))
+		len = sizeof(u32);
+	memcpy(value, buf, len);
+
+	kfree(buf);
+	nvmem_cell_put(cell);
+
+	return 0;
 }
 
 static int sprd_temp_list_init(struct list_head *head)
@@ -217,8 +310,10 @@ static int sprd_policy_table_update(struct cpufreq_policy *policy, struct temp_n
 	struct cpufreq_frequency_table *new_table __maybe_unused;
 	struct cluster_info *cluster;
 	struct device *cpu;
-	u32 table_entry_num = 0;
-	u64 freq, vol;
+	u32 table_entry_num = 0, valid_entries = 0;
+	u64 freq, vol, last_added_freq = 0;
+	bool t606_cap = sprd_is_t606_silicon();
+	bool capped_hit = false;
 	int i, ret;
 
 	cluster = (struct cluster_info *)policy->driver_data;
@@ -241,18 +336,32 @@ static int sprd_policy_table_update(struct cpufreq_policy *policy, struct temp_n
 		return ret;
 	}
 
-	cluster->table_entry_num = table_entry_num;
-
-	pr_debug("cluster %u dvfs table entry num is %u\n", cluster->id, cluster->table_entry_num);
-
-	for (i = 0; i < cluster->table_entry_num; ++i) {
+	for (i = 0; i < table_entry_num; ++i) {
 		ret = cluster->pair_get(cluster->id, i, &freq, &vol);
 		if (ret) {
 			pr_err("get cluster %u index %u pair error\n", cluster->id, i);
 			return ret;
 		}
 
-		pr_debug("add %lluHz/%lluuV to opp\n", freq, vol);
+		if (t606_cap && freq > SPRD_T606_REAL_MAX_HZ) {
+			if (!capped_hit && last_added_freq < SPRD_T606_REAL_MAX_HZ) {
+				pr_info("cluster %u opp[%d]: clamping EL3 %lluHz -> honest %lluHz (%lluuV)\n",
+					cluster->id, i, freq, SPRD_T606_REAL_MAX_HZ, vol);
+				freq = SPRD_T606_REAL_MAX_HZ;
+				capped_hit = true;
+			} else {
+				pr_info("cluster %u opp[%d]: skipping visual-only %lluHz on T606\n",
+					cluster->id, i, freq);
+				break;
+			}
+		}
+
+		pr_info("cluster %u opp[%d]: %lluHz / %lluuV\n",
+			cluster->id, i, freq, vol);
+		if (cluster->id == 0 && vol > opp_max_uv_c0)
+			opp_max_uv_c0 = (unsigned int)vol;
+		else if (cluster->id == 1 && vol > opp_max_uv_c1)
+			opp_max_uv_c1 = (unsigned int)vol;
 
 		if (policy->freq_table)
 			dev_pm_opp_remove(cpu, freq);
@@ -262,7 +371,12 @@ static int sprd_policy_table_update(struct cpufreq_policy *policy, struct temp_n
 			pr_err("add %lluHz/%lluuV pair to opp error(%d)\n", freq, vol, ret);
 			return ret;
 		}
+		last_added_freq = freq;
+		valid_entries++;
 	}
+
+	cluster->table_entry_num = valid_entries;
+	pr_debug("cluster %u dvfs table entry num is %u\n", cluster->id, cluster->table_entry_num);
 
 	if (node->temp_table)
 		policy->freq_table = node->temp_table;
@@ -299,7 +413,7 @@ static void sprd_cpufreq_temp_work_func(struct work_struct *work)
 		cluster->cpu_tz = thermal_zone_get_zone_by_name(cluster->tz_name);
 		if (IS_ERR_OR_NULL(cluster->cpu_tz)) {
 			pr_warn("failed to get cluster %u thmzone\n", cluster->id);
-			queue_delayed_work(system_highpri_wq, &cluster->temp_work,
+			queue_delayed_work(system_power_efficient_wq, &cluster->temp_work,
 					   msecs_to_jiffies(DVFS_TEMP_UPDATE_MS));
 			return;
 		}
@@ -310,7 +424,7 @@ static void sprd_cpufreq_temp_work_func(struct work_struct *work)
 	ret = thermal_zone_get_temp(cluster->cpu_tz, &temp);
 	if (ret) {
 		pr_warn("failed to get the cluster %u temp of cpu thmzone\n", cluster->id);
-		queue_delayed_work(system_highpri_wq, &cluster->temp_work,
+		queue_delayed_work(system_power_efficient_wq, &cluster->temp_work,
 				   msecs_to_jiffies(DVFS_TEMP_UPDATE_MS));
 		return;
 	}
@@ -320,7 +434,7 @@ static void sprd_cpufreq_temp_work_func(struct work_struct *work)
 		pr_info("cluster[%u] update max freq[%u] by temp[%d]\n",
 			cluster->id, freq, temp);
 
-	queue_delayed_work(system_highpri_wq, &cluster->temp_work,
+	queue_delayed_work(system_power_efficient_wq, &cluster->temp_work,
 			   msecs_to_jiffies(DVFS_TEMP_UPDATE_MS));
 }
 
@@ -370,6 +484,9 @@ static int sprd_cpufreq_init(struct cpufreq_policy *policy)
 		goto unlock_ret;
 	}
 
+	if (sprd_is_t606_silicon() && freq > SPRD_T606_REAL_MAX_HZ)
+		freq = SPRD_T606_REAL_MAX_HZ;
+
 	do_div(freq, 1000); /* from Hz to KHz */
 	policy->cur = (u32)freq;
 
@@ -396,7 +513,7 @@ static int sprd_cpufreq_init(struct cpufreq_policy *policy)
 			goto unlock_ret;
 		}
 
-		queue_delayed_work(system_highpri_wq, &cluster->temp_work,
+		queue_delayed_work(system_power_efficient_wq, &cluster->temp_work,
 				   msecs_to_jiffies(DVFS_TEMP_UPDATE_MS));
 	}
 
@@ -510,6 +627,9 @@ static u32 sprd_cpufreq_get(u32 cpu)
 
 	mutex_unlock(&cluster->mutex);
 
+	if (sprd_is_t606_silicon() && freq > SPRD_T606_REAL_MAX_HZ)
+		freq = SPRD_T606_REAL_MAX_HZ;
+
 	do_div(freq, 1000); /* from Hz to KHz */
 
 	return (u32)freq;
@@ -540,7 +660,7 @@ static int sprd_cpufreq_resume(struct cpufreq_policy *policy)
 	struct cluster_info *cluster = policy->driver_data;
 
 	if (cluster->temp_enable)
-		queue_delayed_work(system_highpri_wq, &cluster->temp_work,
+		queue_delayed_work(system_power_efficient_wq, &cluster->temp_work,
 				   msecs_to_jiffies(DVFS_TEMP_UPDATE_MS));
 
 	if (!strcmp(policy->governor->name, "userspace")) {
@@ -548,7 +668,7 @@ static int sprd_cpufreq_resume(struct cpufreq_policy *policy)
 		return 0;
 	}
 
-	return cpufreq_generic_suspend(policy);
+	return 0;
 }
 
 static int sprd_cpufreq_online(struct cpufreq_policy *policy)
@@ -562,7 +682,7 @@ static int sprd_cpufreq_online(struct cpufreq_policy *policy)
 	}
 
 	if (cluster->temp_enable)
-		queue_delayed_work(system_highpri_wq, &cluster->temp_work,
+		queue_delayed_work(system_power_efficient_wq, &cluster->temp_work,
 				   msecs_to_jiffies(DVFS_TEMP_UPDATE_MS));
 
 	return 0;
@@ -627,7 +747,7 @@ static int sprd_cluster_temp_init(struct cluster_info *cluster)
 	}
 
 	cluster->temp_enable = true;
-	INIT_DELAYED_WORK(&cluster->temp_work, sprd_cpufreq_temp_work_func);
+	INIT_DEFERRABLE_WORK(&cluster->temp_work, sprd_cpufreq_temp_work_func);
 
 	if (of_property_read_string(cluster->node, "sprd,thmzone-names", &cluster->tz_name)) {
 		pr_err("get cluster %u thmzone name error\n", cluster->id);
@@ -799,6 +919,53 @@ static int sprd_cluster_props_init(struct cluster_info *cluster)
 		}
 	}
 
+	if (cluster->bin_set) {
+		ret = of_property_match_string(cluster->node, "nvmem-cell-names", "dvfs_bin");
+		if (ret < 0) {
+			cluster->bin = 0U;
+		} else {
+			ret = sprd_nvmem_info_read(cluster->node, "dvfs_bin", &cluster->bin);
+			if (ret)
+				return ret;
+
+			ret = cluster->bin_set(cluster->id, cluster->bin);
+			pr_info("cluster %u bin_set(bin=%u) -> %d\n",
+				cluster->id, cluster->bin, ret);
+		}
+	}
+
+	if (cluster->version_set &&
+	    dvfs_version && dvfs_version[0] && strcmp(dvfs_version, "none") &&
+	    of_property_read_bool(cluster->node, "sprd,multi-version")) {
+		const char *ver_str = dvfs_version;
+		char ver_buf[8] = {0};
+
+		if (!strcmp(ver_str, "auto")) {
+			struct device_node *hwf = of_find_node_by_path("/hwfeature/auto");
+
+			ver_str = NULL;
+			if (!IS_ERR_OR_NULL(hwf)) {
+				const char *efuse = of_get_property(hwf, "efuse", NULL);
+
+				if (efuse && efuse[0])
+					ver_str = efuse;
+				of_node_put(hwf);
+			}
+		}
+
+		if (ver_str && ver_str[0]) {
+			strscpy(ver_buf, ver_str, sizeof(ver_buf));
+			memcpy(&cluster->version, ver_buf, sizeof(cluster->version));
+			ret = cluster->version_set(cluster->id, &cluster->version);
+			if (cluster->id == 0)
+				dvfs_version_ret_c0 = ret;
+			else if (cluster->id == 1)
+				dvfs_version_ret_c1 = ret;
+			pr_info("cluster %u version_set('%s', 0x%llx) -> %d\n",
+				cluster->id, ver_buf, cluster->version, ret);
+		}
+	}
+
 	if (cluster->id == 0) {
 		ret = cluster->dvfs_debug_init();
 		if (ret) {
@@ -834,6 +1001,8 @@ static int sprd_cluster_ops_init(struct cluster_info *cluster)
 	cluster->freq_get = ops->freq_get;
 	cluster->pair_get = ops->pair_get;
 	cluster->pmic_set = ops->pmic_set;
+	cluster->bin_set = ops->bin_set;
+	cluster->version_set = ops->version_set;
 	cluster->dvfs_init = ops->dvfs_init;
 	cluster->dvfs_debug_init = ops->dvfs_debug_init;
 
@@ -1024,6 +1193,9 @@ unsigned int sprd_cpufreq_update_opp(struct cluster_info *cluster, int now_temp)
 		pr_err("get cluster %u max freq error\n", cluster->id);
 		goto ret_error;
 	}
+
+	if (sprd_is_t606_silicon() && freq > SPRD_T606_REAL_MAX_HZ)
+		freq = SPRD_T606_REAL_MAX_HZ;
 
 	do_div(freq, 1000); /* from Hz to KHz */
 

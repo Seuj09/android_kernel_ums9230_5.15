@@ -1524,6 +1524,7 @@ static void get_sensor_info(struct device *dev)
 	dev_err(&sensor->sensor_pdev->dev,"get_sensor_info doing\n");
 	for (i = 0; i < ARRAY_SIZE(sensor->sensor_info_list); i++) {
 		if (sensor->sensor_info_list[i].name[0] != 0) {
+#if IS_ENABLED(CONFIG_HQ_HARDWARE_INFO)
 			if (strstr(sensor->sensor_info_list[i].name, "acc") != NULL) {
 				get_hardware_info_data(HWID_GSENSOR,sensor->sensor_info_list[i].name);
 			} else if (strstr(sensor->sensor_info_list[i].name, "mag") != NULL) {
@@ -1537,6 +1538,7 @@ static void get_sensor_info(struct device *dev)
 			} else if (strstr(sensor->sensor_info_list[i].name, "rals_") != NULL) {
 				get_hardware_info_data(HWID_REAR_ALS,sensor->sensor_info_list[i].name);
 			}
+#endif
 			dev_err(&sensor->sensor_pdev->dev,"sensor->sensor_info_list[%d].name =%s\n", i, sensor->sensor_info_list[i].name);
 		}
 	}

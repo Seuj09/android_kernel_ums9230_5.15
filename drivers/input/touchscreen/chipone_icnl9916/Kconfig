@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config TOUCHSCREEN_CHIPONE_ICNL9916
+	tristate "Chipone ICNL9916 SPI TDDI touchscreen"
+	depends on SPI && OF
+	help
+	  Say Y or M here if you have a Chipone ICNL9916 series SPI TDDI
+	  touchscreen controller (e.g. FreeYond M5A).
+
+	  To compile this driver as a module, choose M here: the
+	  module will be called chipone_icnl9916.

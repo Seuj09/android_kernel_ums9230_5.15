@@ -4,6 +4,7 @@
  */
 
 #include <linux/reciprocal_div.h>
+#include <linux/pulsecore.h>
 #include <trace/hooks/binder.h>
 #include <trace/hooks/sched.h>
 #include "uni_sched.h"
@@ -133,6 +134,23 @@ static bool rotation_enable;
 /* after system start 30s, start rotation feature.*/
 static struct timer_list rotation_timer;
 
+static inline bool rotation_protects_fg(struct task_struct *src,
+					struct task_struct *dst)
+{
+	int src_adj, dst_adj;
+
+	if (!src || !dst || !src->signal || !dst->signal)
+		return false;
+	if ((src->flags & (PF_KTHREAD | PF_EXITING)) ||
+	    (dst->flags & (PF_KTHREAD | PF_EXITING)))
+		return false;
+
+	src_adj = READ_ONCE(src->signal->oom_score_adj);
+	dst_adj = READ_ONCE(dst->signal->oom_score_adj);
+
+	return dst_adj <= 0 && src_adj > 0;
+}
+
 /* core function */
 static void check_for_task_rotation(struct rq *src_rq)
 {
@@ -218,7 +236,15 @@ static void check_for_task_rotation(struct rq *src_rq)
 	if (is_fair_task(dst_rq->curr) &&
 		!src_rq->active_balance && !dst_rq->active_balance &&
 		cpumask_test_cpu(dst_cpu, src_rq->curr->cpus_ptr) &&
-		cpumask_test_cpu(src_cpu, dst_rq->curr->cpus_ptr)) {
+		cpumask_test_cpu(src_cpu, dst_rq->curr->cpus_ptr) &&
+		!rotation_protects_fg(src_rq->curr, dst_rq->curr)
+#ifdef CONFIG_PULSECORE
+		&& !pulsecore_cass_prefer_little(src_rq->curr)
+		&& !pulsecore_is_render_thread(dst_rq->curr)
+		&& !pulsecore_binderpulse_is_vip(dst_rq->curr)
+		&& !pulsecore_is_audio_thread(dst_rq->curr)
+#endif
+		) {
 
 		get_task_struct(src_rq->curr);
 		get_task_struct(dst_rq->curr);
@@ -431,7 +457,8 @@ static inline int select_cpu_when_overutiled(struct task_struct *p, int prev_cpu
 				min_exit_lat = idle_exit_latency;
 			} else if (best_idle_cpu >= 0 &&
 				   cpu_cap == max_cap_idle &&
-				   idle_exit_latency < min_exit_lat) {
+				   (cpu == prev_cpu || (best_idle_cpu != prev_cpu &&
+				   idle_exit_latency < min_exit_lat))) {
 				best_idle_cpu = cpu;
 				max_cap_idle = cpu_cap;
 				min_exit_lat = idle_exit_latency;
@@ -439,13 +466,18 @@ static inline int select_cpu_when_overutiled(struct task_struct *p, int prev_cpu
 
 			continue;
 		}
+
+		if (rq->nr_running >= 8)
+			continue;
+
 		spare_cap = pdc[cpu].cap - pdc[cpu].wake_util;
 		if (spare_cap > max_spare) {
 			max_spare = spare_cap;
 			best_active_cpu = cpu;
 			least_running = rq->nr_running;
 		} else if (spare_cap == max_spare &&
-				rq->nr_running < least_running) {
+			   (rq->nr_running < least_running ||
+			   (rq->nr_running == least_running && cpu == prev_cpu))) {
 			max_spare = spare_cap;
 			best_active_cpu = cpu;
 			least_running = rq->nr_running;
@@ -584,30 +616,66 @@ static int walt_find_energy_efficient_cpu(struct task_struct *p, int prev_cpu, i
 	boosted = (task_boost > 0) || uclamp_boosted(p);
 	blocked = (task_boost < 0) || uclamp_blocked(p);
 
+#ifdef CONFIG_PULSECORE
+	{
+		unsigned int pc_uc = pulsecore_cass_uclamp_min(p);
+		bool pc_vip = pulsecore_is_render_thread(p) ||
+			      pulsecore_binderpulse_is_vip(p) ||
+			      pulsecore_is_audio_thread(p);
+
+		if (pc_uc > uclamp_util)
+			uclamp_util = pc_uc;
+		if (pc_vip || pc_uc > 0) {
+			if (pc_vip || pc_uc >= 544)
+				latency_sensitive = true;
+			boosted = true;
+			blocked = false;
+		} else if (!boosted && pulsecore_cass_prefer_little(p)) {
+			blocked = true;
+		}
+	}
+#endif
+
 	trace_sched_feec_task_info(p, prev_cpu, walt_task_util(p), task_boost,
 				   uclamp_util, boosted, latency_sensitive, blocked);
 
-	if (sched_custom_scene(SCENE_LAUNCH) && test_vip_task(p)) {
+	if ((sched_custom_scene(SCENE_LAUNCH)
+#ifdef CONFIG_PULSECORE
+	     || pulsecore_framepulse_launch_active()
+#endif
+	    ) && (test_vip_task(p)
+#ifdef CONFIG_PULSECORE
+	     || pulsecore_is_render_thread(p)
+	     || pulsecore_binderpulse_is_vip(p)
+#endif
+	    )) {
 		if ((uni_tsk->vip_params & SCHED_BINDER_TYPE) && (uni_tsk->binder_from_cpu != -1)) {
 			target = uni_tsk->binder_from_cpu;
 			goto unlock;
 		}
 
-		if (is_max_capacity_cpu(prev_cpu) && is_idle_cpu(cpu)) {
+		if (is_max_capacity_cpu(prev_cpu) && is_idle_cpu(prev_cpu)) {
 			target = prev_cpu;
 			goto unlock;
 		}
 
 		target = select_best_performance_cpu_for_vip(p, uclamp_util);
-		if (target != -1)
+		if (target != -1) {
+#ifdef CONFIG_PULSECORE_FRAMEPULSE
+			pulsecore_framepulse_note_vip_cpu(target);
+#endif
 			goto unlock;
+		}
 	}
 
 	for (; pd; pd = pd->next) {
 		unsigned long cur_delta = ULONG_MAX, spare_cap, max_spare_cap = 0;
+		unsigned long blocked_max_spare = 0;
+		unsigned int blocked_min_lat = UINT_MAX;
 		bool compute_prev_delta = false;
 		unsigned long base_energy_pd;
 		int max_spare_cap_cpu = -1;
+		int blocked_idle_cpu = -1, blocked_best_cpu = -1;
 
 		cpumask_and(&cpus, perf_domain_span(pd), cpu_active_mask);
 		cpumask_andnot(&cpus, &cpus, cpu_halt_mask);
@@ -656,8 +724,20 @@ static int walt_find_energy_efficient_cpu(struct task_struct *p, int prev_cpu, i
 				continue;
 
 			if (blocked && is_min_capacity_cpu(cpu)) {
-				target = cpu;
-				goto unlock;
+				if (pdc[cpu].is_idle) {
+					if (blocked_idle_cpu < 0 ||
+					    idle_exit_latency < blocked_min_lat ||
+					    (idle_exit_latency == blocked_min_lat &&
+					     cpu == prev_cpu)) {
+						blocked_idle_cpu = cpu;
+						blocked_min_lat = idle_exit_latency;
+					}
+				} else if (blocked_best_cpu < 0 ||
+					   spare_cap > blocked_max_spare) {
+					blocked_best_cpu = cpu;
+					blocked_max_spare = spare_cap;
+				}
+				continue;
 			}
 
 			if (!latency_sensitive && cpu == prev_cpu) {
@@ -698,6 +778,12 @@ static int walt_find_energy_efficient_cpu(struct task_struct *p, int prev_cpu, i
 				max_spare_cap_ls = spare_cap;
 				max_spare_cap_cpu_ls = cpu;
 			}
+		}
+
+		if (blocked_idle_cpu >= 0 || blocked_best_cpu >= 0) {
+			target = blocked_idle_cpu >= 0 ?
+				 blocked_idle_cpu : blocked_best_cpu;
+			goto unlock;
 		}
 
 		if (latency_sensitive ||
@@ -806,6 +892,12 @@ static void walt_select_task_rq_fair(void *data, struct task_struct *p, int prev
 	sync = (wake_flags & WF_SYNC) && !(current->flags & PF_EXITING);
 
 	*target_cpu = walt_find_energy_efficient_cpu(p, prev_cpu, sync);
+#ifdef CONFIG_PULSECORE_FRAMEPULSE
+	if (*target_cpu >= 0 &&
+	    (pulsecore_is_render_thread(p) || pulsecore_binderpulse_is_vip(p) ||
+	     pulsecore_is_audio_thread(p)))
+		pulsecore_framepulse_note_vip_cpu(*target_cpu);
+#endif
 }
 
 /*

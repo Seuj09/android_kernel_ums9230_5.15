@@ -310,8 +310,8 @@ unlock_mutex:
 #endif
 #if IS_ENABLED(CONFIG_UNISOC_ROTATION_TASK)
 unsigned int sysctl_rotation_enable = 1;
-/* default threshold value is 40ms */
-unsigned int sysctl_rotation_threshold_ms = 40;
+/* default threshold value is 80ms */
+unsigned int sysctl_rotation_threshold_ms = 80;
 
 struct ctl_table rotation_table[] = {
 	{

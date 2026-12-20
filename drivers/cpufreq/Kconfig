@@ -113,6 +113,15 @@ config CPU_FREQ_DEFAULT_GOV_SCHEDUTIL
 	  have a look at the help section of that governor. The fallback
 	  governor will be 'performance'.
 
+config CPU_FREQ_DEFAULT_GOV_PULSEGOV
+	bool "pulsegov"
+	depends on SMP && PULSECORE
+	select CPU_FREQ_GOV_PULSEGOV
+	select CPU_FREQ_GOV_PERFORMANCE
+	help
+	  Use the PulseCore 'pulsegov' closed-loop CPUFreq governor by default.
+	  The fallback governor will be 'performance'.
+
 endchoice
 
 config CPU_FREQ_GOV_PERFORMANCE
@@ -210,6 +219,16 @@ config CPU_FREQ_GOV_SCHEDUTIL
 	  both cases.
 
 	  If in doubt, say N.
+
+config CPU_FREQ_GOV_PULSEGOV
+	bool "'pulsegov' PulseCore closed-loop cpufreq governor"
+	depends on CPU_FREQ && SMP && PULSECORE
+	select CPU_FREQ_GOV_ATTR_SET
+	select IRQ_WORK
+	help
+	  PulseCore closed-loop CPUFreq governor featuring PulseLead velocity
+	  prediction, Reflex fast-ramp, DualTherm headroom scaling, GPU-Sync
+	  (FEAS-Lite), and FramePulse/BinderPulse/IOFlow integration.
 
 comment "CPU frequency scaling drivers"
 

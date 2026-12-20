@@ -23,6 +23,7 @@
 #include <linux/blk-cgroup.h>
 #include <linux/fadvise.h>
 #include <linux/sched/mm.h>
+#include <linux/pulsecore.h>
 #include <trace/hooks/mm.h>
 
 #include "internal.h"
@@ -462,6 +463,11 @@ static void ondemand_readahead(struct readahead_control *ractl,
 	 */
 	if (req_size > max_pages && bdi->io_pages > max_pages)
 		max_pages = min(req_size, bdi->io_pages);
+
+#ifdef CONFIG_PULSECORE_IOFLOW
+	max_pages = pulsecore_ioflow_adjust_ra(current, max_pages,
+					       bdi->io_pages);
+#endif
 
 	trace_android_vh_ra_tuning_max_page(ractl, &max_pages);
 

@@ -217,6 +217,8 @@ struct eta6937_charger_info {
 	struct gpio_desc *gpiod;
 	struct extcon_dev *edev;
 	bool otg_enable;
+	bool is_slave;
+	bool gpio_active_high;
 	struct alarm wdg_timer;
 	bool need_reinit;
 	int termination_cur;
@@ -349,7 +351,9 @@ static int eta6937_charger_hw_init(struct eta6937_charger_info *info)
 	}
 
 	if (of_device_is_compatible(info->dev->of_node,
-				    "eta,eta6937_chg")) {
+				    "eta,eta6937_chg") ||
+	    of_device_is_compatible(info->dev->of_node,
+				    "eta,eta6937_slave_chg")) {
 		ret = eta6937_update_bits(info, ETA6937_REG_4,
 					  ETA6937_REG_RESET_MASK,
 					  ETA6937_REG_RESET_MASK);
@@ -440,7 +444,8 @@ static int eta6937_charger_start_charge(struct eta6937_charger_info *info)
 	int ret = 0;
 
 	if (info->gpiod) {
-		gpiod_set_value_cansleep(info->gpiod, ENABLE_CHARGE);
+		gpiod_set_value_cansleep(info->gpiod,
+					 info->gpio_active_high ? 1 : ENABLE_CHARGE);
 	} else {
 		ret = regmap_update_bits(info->pmic, info->charger_pd,
 					 info->charger_pd_mask, 0);
@@ -456,7 +461,8 @@ static void eta6937_charger_stop_charge(struct eta6937_charger_info *info)
 	int ret;
 
 	if (info->gpiod) {
-		gpiod_set_value_cansleep(info->gpiod, DISABLE_CHARGE);
+		gpiod_set_value_cansleep(info->gpiod,
+					 info->gpio_active_high ? 0 : DISABLE_CHARGE);
 	} else {
 		ret = regmap_update_bits(info->pmic, info->charger_pd,
 					 info->charger_pd_mask,
@@ -855,6 +861,16 @@ static const struct power_supply_desc eta6937_charger_desc = {
 	.property_is_writeable	= eta6937_charger_property_is_writeable,
 };
 
+static const struct power_supply_desc eta6937_slave_charger_desc = {
+	.name			= "eta6937_slave_charger",
+	.type			= POWER_SUPPLY_TYPE_UNKNOWN,
+	.properties		= eta6937_usb_props,
+	.num_properties		= ARRAY_SIZE(eta6937_usb_props),
+	.get_property		= eta6937_charger_usb_get_property,
+	.set_property		= eta6937_charger_usb_set_property,
+	.property_is_writeable	= eta6937_charger_property_is_writeable,
+};
+
 static void eta6937_charger_feed_watchdog_work(struct work_struct *work)
 {
 	struct delayed_work *dwork = to_delayed_work(work);
@@ -1109,6 +1125,11 @@ static int eta6937_charger_detect_device(struct eta6937_charger_info *info)
 
 	part_id = (reg_val & ETA6937_REG_PN_CODE_MASK) >> ETA6937_REG_PN_CODE_SHIFT;
 	if (part_id != ETA6937_DEV_ID) {
+		if (info->is_slave) {
+			dev_warn(info->dev, "%s, slave device id is 0x%x (expected 0x%x), continuing\n",
+				 __func__, part_id, ETA6937_DEV_ID);
+			return 0;
+		}
 		dev_err(info->dev, "%s, the device id is 0x%x\n", __func__, part_id);
 		return -EINVAL;
 	}
@@ -1124,6 +1145,7 @@ static int eta6937_charger_probe(struct i2c_client *client, const struct i2c_dev
 	struct eta6937_charger_info *info;
 	struct device_node *regmap_np;
 	struct platform_device *regmap_pdev;
+	u32 role = 0;
 	int ret;
 
 	if (!i2c_check_functionality(adapter, I2C_FUNC_SMBUS_BYTE_DATA)) {
@@ -1136,6 +1158,11 @@ static int eta6937_charger_probe(struct i2c_client *client, const struct i2c_dev
 		return -ENOMEM;
 	info->client = client;
 	info->dev = dev;
+
+	if (of_device_is_compatible(dev->of_node, "eta,eta6937_slave_chg") ||
+	    device_property_read_bool(dev, "role-slave") ||
+	    (!of_property_read_u32(dev->of_node, "role", &role) && role == 2))
+		info->is_slave = true;
 
 	i2c_set_clientdata(client, info);
 	ret = eta6937_charger_detect_device(info);
@@ -1154,14 +1181,16 @@ static int eta6937_charger_probe(struct i2c_client *client, const struct i2c_dev
 		return PTR_ERR(info->edev);
 	}
 
-	if (device_property_read_bool(dev, "otg-vbus-node-external"))
-		ret = eta6937_charger_register_external_vbus_regulator(info);
-	else
-		ret = eta6937_charger_register_vbus_regulator(info);
+	if (!info->is_slave) {
+		if (device_property_read_bool(dev, "otg-vbus-node-external"))
+			ret = eta6937_charger_register_external_vbus_regulator(info);
+		else
+			ret = eta6937_charger_register_vbus_regulator(info);
 
-	if (ret) {
-		dev_err(dev, "failed to register vbus regulator.\n");
-		return ret;
+		if (ret) {
+			dev_err(dev, "failed to register vbus regulator.\n");
+			return ret;
+		}
 	}
 
 	regmap_np = of_find_compatible_node(NULL, NULL, "sprd,sc27xx-syscon");
@@ -1178,6 +1207,11 @@ static int eta6937_charger_probe(struct i2c_client *client, const struct i2c_dev
 	}
 
 	info->gpiod = devm_gpiod_get(dev, "chg-enable", ENABLE_CHARGE);
+	if (IS_ERR(info->gpiod) && PTR_ERR(info->gpiod) == -ENOENT) {
+		info->gpiod = devm_gpiod_get(dev, "enable", GPIOD_OUT_LOW);
+		if (!IS_ERR(info->gpiod))
+			info->gpio_active_high = true;
+	}
 	if (IS_ERR(info->gpiod)) {
 		dev_err(dev, "failed to get enable gpio\n");
 		return PTR_ERR(info->gpiod);
@@ -1218,6 +1252,8 @@ static int eta6937_charger_probe(struct i2c_client *client, const struct i2c_dev
 	charger_cfg.drv_data = info;
 	charger_cfg.of_node = dev->of_node;
 	info->psy_usb = devm_power_supply_register(dev,
+						   info->is_slave ?
+						   &eta6937_slave_charger_desc :
 						   &eta6937_charger_desc,
 						   &charger_cfg);
 	if (IS_ERR(info->psy_usb)) {
@@ -1362,11 +1398,13 @@ static const struct dev_pm_ops eta6937_charger_pm_ops = {
 
 static const struct i2c_device_id eta6937_i2c_id[] = {
 	{"eta6937_chg", 0},
+	{"eta6937_slave_chg", 0},
 	{}
 };
 
 static const struct of_device_id eta6937_charger_of_match[] = {
 	{ .compatible = "eta,eta6937_chg", },
+	{ .compatible = "eta,eta6937_slave_chg", },
 	{ }
 };
 

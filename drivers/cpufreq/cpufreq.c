@@ -30,6 +30,7 @@
 #include <linux/syscore_ops.h>
 #include <linux/tick.h>
 #include <linux/units.h>
+#include <linux/pulsecore.h>
 #include <trace/events/power.h>
 #include <trace/hooks/cpufreq.h>
 #include <trace/hooks/thermal.h>
@@ -793,6 +794,19 @@ static ssize_t store_scaling_governor(struct cpufreq_policy *policy,
 	ret = sscanf(buf, "%15s", str_governor);
 	if (ret != 1)
 		return -EINVAL;
+
+#if defined(CONFIG_PULSECORE) && defined(CONFIG_CPU_FREQ_GOV_PULSEGOV)
+	/*
+	 * Vendor init.rc / PowerHAL scripts write "schedutil" or "uscfreq" at
+	 * boot_completed because 5.15 keeps schedutil built-in for
+	 * CONFIG_UCLAMP_TASK_GROUP and Unisoc ships uscfreq as a module.
+	 * Keep pulsegov active whenever PulseCore is enabled; disabling PulseCore
+	 * or selecting any other governor (performance/powersave/etc.) works normally.
+	 */
+	if (pulsecore_enabled() &&
+	    (!strcmp(str_governor, "schedutil") || !strcmp(str_governor, "uscfreq")))
+		strscpy(str_governor, "pulsegov", sizeof(str_governor));
+#endif
 
 	if (cpufreq_driver->setpolicy) {
 		unsigned int new_pol;

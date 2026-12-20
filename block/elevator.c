@@ -638,7 +638,12 @@ static struct elevator_type *elevator_get_default(struct request_queue *q)
 			!blk_mq_is_sbitmap_shared(q->tag_set->flags))
 		return NULL;
 
+#ifdef CONFIG_DEFAULT_IOSCHED
+	return elevator_get(q, CONFIG_DEFAULT_IOSCHED, false) ?:
+	       elevator_get(q, "mq-deadline", false);
+#else
 	return elevator_get(q, "mq-deadline", false);
+#endif
 }
 
 /*

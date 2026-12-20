@@ -471,8 +471,6 @@ static int sc27xx_connect_set_status_use_pdhubc2c(struct sc27xx_typec *sc, u32 s
 	case SC27XX_AUDIO_CABLE:
 		sc->pre_state = SC27XX_AUDIO_CABLE;
 		spin_unlock(&sc->lock);
-
-		extcon_set_state_sync(sc->edev, EXTCON_JACK_HEADPHONE, true);
 		break;
 	default:
 		spin_unlock(&sc->lock);
@@ -554,7 +552,6 @@ static int sc27xx_connect_set_status_no_pdhubc2c(struct sc27xx_typec *sc, u32 st
 		break;
 	case SC27XX_AUDIO_CABLE:
 		sc->pre_state = SC27XX_AUDIO_CABLE;
-		extcon_set_state_sync(sc->edev, EXTCON_JACK_HEADPHONE, true);
 		break;
 	default:
 		break;
@@ -624,7 +621,6 @@ static void sc27xx_disconnect_set_status_use_pdhubc2c(struct sc27xx_typec *sc)
 
 		break;
 	case SC27XX_AUDIO_CABLE:
-		extcon_set_state_sync(sc->edev, EXTCON_JACK_HEADPHONE, false);
 		break;
 	default:
 		break;
@@ -655,7 +651,6 @@ static void sc27xx_disconnect_set_status_no_pdhubc2c(struct sc27xx_typec *sc)
 		extcon_set_state_sync(sc->edev, EXTCON_USB_HOST, false);
 		break;
 	case SC27XX_AUDIO_CABLE:
-		extcon_set_state_sync(sc->edev, EXTCON_JACK_HEADPHONE, false);
 		break;
 	default:
 		break;
@@ -828,7 +823,6 @@ static const u32 sc27xx_typec_cable[] = {
 	EXTCON_USB_HOST,
 	EXTCON_SOURCE,
 	EXTCON_SINK,
-	EXTCON_JACK_HEADPHONE,
 	EXTCON_NONE,
 };
 

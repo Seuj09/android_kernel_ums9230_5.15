@@ -1048,29 +1048,55 @@ static struct dmabuf_platform_heap *sprd_dmabuf_parse_dt(struct platform_device 
 {
 	int i = 0, ret = 0;
 	const struct device_node *parent = pdev->dev.of_node;
+	struct device_node *ion_np = NULL;
 	struct device_node *child = NULL;
 	struct dmabuf_platform_heap *dmabuf_heaps = NULL;
 	struct platform_device *new_dev = NULL;
 	const char *name;
 	u32 out_values[4];
 	struct device_node *np_memory;
+	bool from_ion = false;
 
+	num_heaps = 0;
 	for_each_child_of_node(parent, child)
 		num_heaps++;
 
-	pr_info("%s: num_heaps=%d\n", __func__, num_heaps);
+	/*
+	 * Compatibility fallback for stock 5.4 DTBOs (e.g. FreeYond M5A) that
+	 * attach carveout_fd / carveout_oemcrypto heaps under /ion instead of /dmabuf.
+	 */
+	if (!num_heaps) {
+		ion_np = of_find_node_by_path("/ion");
+		if (ion_np) {
+			for_each_child_of_node(ion_np, child)
+				num_heaps++;
+			if (num_heaps) {
+				parent = ion_np;
+				from_ion = true;
+			}
+		}
+	}
 
-	if (!num_heaps)
+	pr_info("%s: num_heaps=%d%s\n", __func__, num_heaps,
+		from_ion ? " (from /ion fallback)" : "");
+
+	if (!num_heaps) {
+		of_node_put(ion_np);
 		return NULL;
+	}
 
 	dmabuf_heaps = kcalloc(num_heaps, sizeof(struct dmabuf_platform_heap),
 			GFP_KERNEL);
-	if (!dmabuf_heaps)
+	if (!dmabuf_heaps) {
+		of_node_put(ion_np);
 		return ERR_PTR(-ENOMEM);
+	}
 	for_each_child_of_node(parent, child) {
 		new_dev = of_platform_device_create(child, NULL, &pdev->dev);
 		if (!new_dev) {
 			pr_err("Failed to create device %s\n", child->name);
+			ret = -ENODEV;
+			of_node_put(child);
 			goto out;
 		}
 
@@ -1079,8 +1105,11 @@ static struct dmabuf_platform_heap *sprd_dmabuf_parse_dt(struct platform_device 
 		ret = of_property_read_string(child, "label", &name);
 		if (ret) {
 			pr_err("%s: Unable to find label key, ret=%d", __func__, ret);
+			of_node_put(child);
 			goto out;
 		}
+		if (from_ion && !strcmp(name, "carveout_oemcrypto"))
+			name = "uncached_carveout_oem";
 		dmabuf_heaps[i].name = name;
 
 		np_memory = of_parse_phandle(child, "memory-region", 0);
@@ -1113,6 +1142,7 @@ static struct dmabuf_platform_heap *sprd_dmabuf_parse_dt(struct platform_device 
 				dmabuf_heaps[i].size = 0;
 			}
 #endif
+			of_node_put(np_memory);
 		}
 
 		pr_info("%s: heaps[%d]: name:%s base: 0x%llx size 0x%zx\n",
@@ -1120,8 +1150,10 @@ static struct dmabuf_platform_heap *sprd_dmabuf_parse_dt(struct platform_device 
 				(u64)(dmabuf_heaps[i].base), dmabuf_heaps[i].size);
 		++i;
 	}
+	of_node_put(ion_np);
 	return dmabuf_heaps;
 out:
+	of_node_put(ion_np);
 	kfree(dmabuf_heaps);
 	return ERR_PTR(ret);
 }
@@ -1172,6 +1204,9 @@ static int sprd_dmabuf_probe(struct platform_device *pdev)
 	/* create the heaps as specified in the board file */
 	for (i = 0; i < num_heaps; i++) {
 		struct dmabuf_platform_heap *heap_data = &dmabuf_heaps[i];
+
+		if (!heap_data->base || !heap_data->size)
+			continue;
 
 		if (!pdev->dev.of_node)
 			heap_data->priv = &pdev->dev;

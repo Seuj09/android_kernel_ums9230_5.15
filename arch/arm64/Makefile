@@ -83,6 +83,11 @@ endif
 
 KBUILD_CFLAGS += $(branch-prot-flags-y)
 
+ifeq ($(CONFIG_ARM64_UMS9230_TUNE),y)
+KBUILD_CFLAGS += $(call cc-option,-march=armv8.2-a+lse+crc) \
+		 $(call cc-option,-mtune=cortex-a75.cortex-a55)
+endif
+
 ifeq ($(CONFIG_AS_HAS_ARMV8_4), y)
 # make sure to pass the newest target architecture to -march.
 asm-arch := armv8.4-a

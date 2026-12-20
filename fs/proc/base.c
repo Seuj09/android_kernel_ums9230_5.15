@@ -99,6 +99,7 @@
 #include <linux/resctrl.h>
 #include <linux/cn_proc.h>
 #include <linux/cpufreq_times.h>
+#include <linux/pulsecore.h>
 #include <trace/events/oom.h>
 #include "internal.h"
 #include "fd.h"
@@ -1122,6 +1123,9 @@ static int __set_oom_adj(struct file *file, int oom_adj, bool legacy)
 {
 	struct mm_struct *mm = NULL;
 	struct task_struct *task;
+#ifdef CONFIG_PULSECORE_FRAMEPULSE
+	short prev_adj = 0;
+#endif
 	int err = 0;
 
 	task = get_proc_task(file_inode(file));
@@ -1167,10 +1171,17 @@ static int __set_oom_adj(struct file *file, int oom_adj, bool legacy)
 		}
 	}
 
+#ifdef CONFIG_PULSECORE_FRAMEPULSE
+	prev_adj = task->signal->oom_score_adj;
+#endif
 	task->signal->oom_score_adj = oom_adj;
 	if (!legacy && has_capability_noaudit(current, CAP_SYS_RESOURCE))
 		task->signal->oom_score_adj_min = (short)oom_adj;
 	trace_oom_score_adj_update(task);
+#ifdef CONFIG_PULSECORE_FRAMEPULSE
+	if (oom_adj == 0 && prev_adj != 0)
+		pulsecore_framepulse_on_fg_promote(task, prev_adj);
+#endif
 
 	if (mm) {
 		struct task_struct *p;

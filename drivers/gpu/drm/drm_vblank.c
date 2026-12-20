@@ -35,6 +35,7 @@
 #include <drm/drm_modeset_helper_vtables.h>
 #include <drm/drm_print.h>
 #include <drm/drm_vblank.h>
+#include <linux/pulsecore.h>
 
 #include "drm_internal.h"
 #include "drm_trace.h"
@@ -1361,6 +1362,9 @@ void drm_crtc_vblank_off(struct drm_crtc *crtc)
 
 	/* Wait for any vblank work that's still executing to finish */
 	drm_vblank_flush_worker(vblank);
+
+	if (pipe == 0)
+		pulsecore_set_screen_state(false);
 }
 EXPORT_SYMBOL(drm_crtc_vblank_off);
 
@@ -1467,6 +1471,9 @@ void drm_crtc_vblank_on(struct drm_crtc *crtc)
 	if (atomic_read(&vblank->refcount) != 0 || drm_vblank_offdelay == 0)
 		drm_WARN_ON(dev, drm_vblank_enable(dev, pipe));
 	spin_unlock_irq(&dev->vbl_lock);
+
+	if (pipe == 0)
+		pulsecore_set_screen_state(true);
 }
 EXPORT_SYMBOL(drm_crtc_vblank_on);
 
@@ -1935,6 +1942,9 @@ bool drm_handle_vblank(struct drm_device *dev, unsigned int pipe)
 	struct drm_vblank_crtc *vblank = &dev->vblank[pipe];
 	unsigned long irqflags;
 	bool disable_irq;
+#ifdef CONFIG_PULSECORE_FRAMEPULSE
+	ktime_t vblank_ts = 0;
+#endif
 
 	if (drm_WARN_ON_ONCE(dev, !drm_dev_has_vblank(dev)))
 		return false;
@@ -1958,6 +1968,9 @@ bool drm_handle_vblank(struct drm_device *dev, unsigned int pipe)
 	}
 
 	drm_update_vblank_count(dev, pipe, true);
+#ifdef CONFIG_PULSECORE_FRAMEPULSE
+	vblank_ts = vblank->time;
+#endif
 
 	spin_unlock(&dev->vblank_time_lock);
 
@@ -1976,6 +1989,11 @@ bool drm_handle_vblank(struct drm_device *dev, unsigned int pipe)
 	drm_handle_vblank_works(vblank);
 
 	spin_unlock_irqrestore(&dev->event_lock, irqflags);
+
+#ifdef CONFIG_PULSECORE_FRAMEPULSE
+	if (pipe == 0)
+		pulsecore_framepulse_on_vblank((u64)ktime_to_ns(vblank_ts));
+#endif
 
 	if (disable_irq)
 		vblank_disable_fn(&vblank->disable_timer);

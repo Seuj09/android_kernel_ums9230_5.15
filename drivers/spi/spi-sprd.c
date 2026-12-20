@@ -1100,6 +1100,9 @@ static int sprd_spi_property_find(struct platform_device *pdev,
 				 "realtime-task property not found\n");
 		else
 			sctlr->rt = realtime_task;
+	} else if (of_alias_get_id(pdev->dev.of_node, "spi") == 3) {
+		/* PulseCore: promote touchscreen SPI3 bus worker to SCHED_FIFO. */
+		sctlr->rt = true;
 	}
 
 	/* Set SPI do stay value when in idle. */

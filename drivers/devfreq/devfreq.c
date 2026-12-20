@@ -28,6 +28,8 @@
 #include <linux/of.h>
 #include <linux/pm_qos.h>
 #include <linux/units.h>
+#include <linux/math64.h>
+#include <linux/pulsecore.h>
 #include "governor.h"
 
 #define CREATE_TRACE_POINTS
@@ -419,6 +421,27 @@ int devfreq_update_target(struct devfreq *devfreq, unsigned long freq)
 	if (err)
 		return err;
 	get_freq_range(devfreq, &min_freq, &max_freq);
+
+#ifdef CONFIG_PULSECORE_FRAMEPULSE
+	/*
+	 * Only apply FramePulse devfreq floor to demand-scaled GPU governors
+	 * (simple_ondemand). Never override Unisoc firmware/display governors
+	 * (sprd-governor, dpu_dvfs, vsp_dvfs, etc.) which expect exact table values.
+	 */
+	if (devfreq->governor &&
+	    !strcmp(devfreq->governor->name, "simple_ondemand")) {
+		unsigned int fp_pct = pulsecore_framepulse_devfreq_floor_pct();
+
+		if (fp_pct && max_freq > min_freq &&
+		    max_freq < (ULONG_MAX / 100)) {
+			unsigned long fp_freq = min_freq +
+				div_u64((u64)(max_freq - min_freq) * fp_pct, 100);
+
+			if (freq < fp_freq)
+				freq = fp_freq;
+		}
+	}
+#endif
 
 	if (freq < min_freq) {
 		freq = min_freq;

@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-2.0
+menu "Profile Guided Optimization (PGO)"
+	depends on DEBUG_FS
+
+config ARCH_SUPPORTS_PGO_CLANG
+	bool
+
+config PGO_CLANG
+	bool "Enable clang's PGO-based kernel profiling"
+	depends on ARCH_SUPPORTS_PGO_CLANG
+	depends on CC_IS_CLANG && CLANG_VERSION >= 120000
+	help
+	  This option enables clang's PGO (Profile Guided Optimization) based
+	  code profiling to better optimize the kernel.
+
+	  If unsure, say N.
+
+	  Run a representative workload to gather profile data, copy
+	  /sys/kernel/debug/pgo/vmlinux.profraw, merge it with llvm-profdata,
+	  and rebuild with PGO_PROFILE_FILE=/path/to/vmlinux.profdata.
+
+endmenu

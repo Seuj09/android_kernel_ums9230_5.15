@@ -76,8 +76,14 @@ int kernel_read_file(struct file *file, loff_t offset, void **buf,
 	if (file_size)
 		*file_size = i_size;
 
+	/*
+	 * Zero-fill and append a trailing NUL byte (+1) so vendor firmware
+	 * callers (e.g. Unisoc wcn_bsp strstr() on text .ini firmware files)
+	 * can never read past the end into an unmapped vmalloc guard page
+	 * even when init_on_alloc=0 or i_size is page-aligned.
+	 */
 	if (!*buf)
-		*buf = allocated = vmalloc(i_size);
+		*buf = allocated = vzalloc(i_size + 1);
 	if (!*buf) {
 		ret = -ENOMEM;
 		goto out;

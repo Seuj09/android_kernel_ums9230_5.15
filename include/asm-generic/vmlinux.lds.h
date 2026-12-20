@@ -1007,7 +1007,7 @@
  * https://bugs.llvm.org/show_bug.cgi?id=46478
  */
 #if defined(CONFIG_GCOV_KERNEL) || defined(CONFIG_KASAN_GENERIC) || defined(CONFIG_KCSAN) || \
-	defined(CONFIG_CFI_CLANG)
+	defined(CONFIG_CFI_CLANG) || defined(CONFIG_PGO_CLANG)
 # ifdef CONFIG_CONSTRUCTORS
 #  define SANITIZER_DISCARDS						\
 	*(.eh_frame)
@@ -1127,6 +1127,32 @@
  * matches the requirement of PAGE_ALIGNED_DATA.
  *
  * use 0 as page_align if page_aligned data is not used */
+#ifdef CONFIG_PGO_CLANG
+#define PGO_CLANG_DATA							\
+	. = ALIGN(8);							\
+	__llvm_prf_data_start = .;					\
+	KEEP(*(__llvm_prf_data))					\
+	__llvm_prf_data_end = .;					\
+	. = ALIGN(8);							\
+	__llvm_prf_cnts_start = .;					\
+	KEEP(*(__llvm_prf_cnts))					\
+	__llvm_prf_cnts_end = .;					\
+	. = ALIGN(8);							\
+	__llvm_prf_names_start = .;					\
+	KEEP(*(__llvm_prf_names))					\
+	__llvm_prf_names_end = .;					\
+	. = ALIGN(8);							\
+	__llvm_prf_vals_start = .;					\
+	KEEP(*(__llvm_prf_vals))					\
+	__llvm_prf_vals_end = .;					\
+	. = ALIGN(8);							\
+	__llvm_prf_vnds_start = .;					\
+	KEEP(*(__llvm_prf_vnds))					\
+	__llvm_prf_vnds_end = .;
+#else
+#define PGO_CLANG_DATA
+#endif
+
 #define RW_DATA(cacheline, pagealigned, inittask)			\
 	. = ALIGN(PAGE_SIZE);						\
 	.data : AT(ADDR(.data) - LOAD_OFFSET) {				\
@@ -1137,6 +1163,7 @@
 		READ_MOSTLY_DATA(cacheline)				\
 		DATA_DATA						\
 		CONSTRUCTORS						\
+		PGO_CLANG_DATA						\
 	}								\
 	BUG_TABLE							\
 

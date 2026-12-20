@@ -999,4 +999,11 @@ config WIRELESS_CHARGE_PUMPS_CONVERTER_HL1506
 	help
 	  Say Y to include support for Halo hl1506 wireless charge pump converter.
 
+config CHARGER_SC76930
+	tristate "SC76930 18W I2C switching battery charger driver"
+	depends on I2C
+	help
+	  Say Y or M here to enable support for the SC76930 I2C switching
+	  charger used on Infinix Hot 40i (X6528/X6528B) Unisoc UMS9230 boards.
+
 endif # POWER_SUPPLY

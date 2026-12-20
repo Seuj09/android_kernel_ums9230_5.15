@@ -565,10 +565,28 @@ struct sched_entity {
 	struct sched_avg		avg;
 #endif
 
+#ifdef CONFIG_SCHED_BORE
+	union {
+		struct {
+			u64 burst_time;
+			u8  prev_burst_penalty;
+			u8  curr_burst_penalty;
+			u8  burst_penalty;
+			u8  burst_score;
+		};
+		struct {
+			ANDROID_KABI_RESERVE(1);
+			ANDROID_KABI_RESERVE(2);
+			ANDROID_KABI_RESERVE(3);
+			ANDROID_KABI_RESERVE(4);
+		};
+	};
+#else
 	ANDROID_KABI_RESERVE(1);
 	ANDROID_KABI_RESERVE(2);
 	ANDROID_KABI_RESERVE(3);
 	ANDROID_KABI_RESERVE(4);
+#endif
 };
 
 struct sched_rt_entity {

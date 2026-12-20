@@ -23,6 +23,7 @@
 #include <linux/device.h>
 #include <linux/mutex.h>
 #include <linux/rcupdate.h>
+#include <linux/pulsecore.h>
 #include "input-compat.h"
 #include "input-poller.h"
 
@@ -385,6 +386,9 @@ static void input_handle_event(struct input_dev *dev,
 		return;
 
 	disposition = input_get_disposition(dev, type, code, &value);
+#ifdef CONFIG_PULSECORE_FRAMEPULSE
+	pulsecore_framepulse_input_event(type, code, value);
+#endif
 	if (disposition != INPUT_IGNORE_EVENT && type != EV_SYN)
 		add_input_randomness(type, code, value);
 

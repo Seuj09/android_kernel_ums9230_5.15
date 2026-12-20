@@ -45,7 +45,9 @@ int __read_mostly sysctl_hung_task_check_count = PID_MAX_LIMIT;
  * Zero means infinite timeout - no checking done:
  */
 
+#ifndef CONFIG_DEFAULT_HUNG_TASK_TIMEOUT
 #define CONFIG_DEFAULT_HUNG_TASK_TIMEOUT 120
+#endif
 unsigned long __read_mostly sysctl_hung_task_timeout_secs = CONFIG_DEFAULT_HUNG_TASK_TIMEOUT;
 
 /*

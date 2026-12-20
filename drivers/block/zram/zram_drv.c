@@ -1043,6 +1043,16 @@ static ssize_t comp_algorithm_store(struct device *dev,
 	if (sz > 0 && compressor[sz - 1] == '\n')
 		compressor[sz - 1] = 0x00;
 
+#ifdef CONFIG_ZRAM_DEF_COMP_LZ4KD
+	/*
+	 * Android vendor init unconditionally writes "lz4" before swapon,
+	 * overriding CONFIG_ZRAM_DEF_COMP_LZ4KD. Transparently upgrade "lz4"
+	 * to "lz4kd" while still honoring explicit non-lz4 choices (zstd/lzo).
+	 */
+	if (!strcmp(compressor, "lz4") && zcomp_available_algorithm("lz4kd"))
+		strlcpy(compressor, "lz4kd", sizeof(compressor));
+#endif
+
 	if (!zcomp_available_algorithm(compressor))
 		return -EINVAL;
 

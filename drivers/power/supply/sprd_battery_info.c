@@ -904,7 +904,16 @@ int sprd_battery_get_battery_info(struct power_supply *psy,
 		aging_bat_id = dynamic_aging_bat_id;
 	}
 
-	battery_np = of_parse_phandle(psy->of_node, propname, aging_bat_id);
+	battery_np = NULL;
+	if (propname) {
+		battery_np = of_parse_phandle(psy->of_node, propname, aging_bat_id);
+		kfree(propname);
+	}
+	/* Fallback for stock 5.4 DTBOs (e.g. FreeYond M5A) using "monitored-battery" */
+	if (!battery_np && battery_id >= 0)
+		battery_np = of_parse_phandle(psy->of_node, "monitored-battery", battery_id);
+	if (!battery_np && battery_id != 0)
+		battery_np = of_parse_phandle(psy->of_node, "monitored-battery", 0);
 	if (!battery_np) {
 		dev_warn(&psy->dev, "Fail to get monitored-battery-%d, aging-bat-id-%d\n",
 			 battery_id, aging_bat_id);

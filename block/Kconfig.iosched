@@ -44,6 +44,36 @@ config BFQ_CGROUP_DEBUG
 	Enable some debugging help. Currently it exports additional stat
 	files in a cgroup which can be useful for debugging.
 
+config MQ_IOSCHED_ADIOS
+	tristate "Adaptive Deadline I/O scheduler (ADIOS)"
+	default y
+	help
+	  ADIOS is a multi-queue I/O scheduler with adaptive per-optype latency
+	  modeling and deadline-sorted batching, tuned for low-latency mobile
+	  eMMC/UFS storage.
+
+choice
+	prompt "Default I/O scheduler"
+	default DEFAULT_MQ_IOSCHED_ADIOS if MQ_IOSCHED_ADIOS=y
+	default DEFAULT_MQ_IOSCHED_DEADLINE
+
+	config DEFAULT_MQ_IOSCHED_DEADLINE
+		bool "MQ-Deadline" if MQ_IOSCHED_DEADLINE=y
+
+	config DEFAULT_MQ_IOSCHED_KYBER
+		bool "Kyber" if MQ_IOSCHED_KYBER=y
+
+	config DEFAULT_MQ_IOSCHED_ADIOS
+		bool "ADIOS" if MQ_IOSCHED_ADIOS=y
+
+endchoice
+
+config DEFAULT_IOSCHED
+	string
+	default "adios" if DEFAULT_MQ_IOSCHED_ADIOS
+	default "kyber" if DEFAULT_MQ_IOSCHED_KYBER
+	default "mq-deadline"
+
 endmenu
 
 endif

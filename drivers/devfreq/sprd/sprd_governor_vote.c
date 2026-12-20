@@ -13,6 +13,7 @@
 #include <linux/mutex.h>
 #include <linux/slab.h>
 #include <linux/pm_qos.h>
+#include <linux/pulsecore.h>
 #include "sprd_ddr_dvfs.h"
 
 static unsigned int force_freq;
@@ -942,11 +943,11 @@ static int gov_vote_start(struct devfreq *devfreq)
 {
 	int err;
 
-	mutex_init(&dfs_step_mutex);
-	err = sysfs_create_group(&devfreq->dev.kobj, &gov_vote_attrs);
-	if (err) {
-		dev_err(devfreq->dev.parent, "dvfs sysfs create fail: %d\n", err);
-		return err;
+	if (gov_devfreq && gov_devfreq != devfreq) {
+		dev_warn(devfreq->dev.parent,
+			 "sprd-governor already bound to %s, rejecting %s\n",
+			 dev_name(&gov_devfreq->dev), dev_name(&devfreq->dev));
+		return -EINVAL;
 	}
 
 	err = devfreq_update_stats(devfreq);
@@ -954,13 +955,33 @@ static int gov_vote_start(struct devfreq *devfreq)
 		dev_err(devfreq->dev.parent, "dvfs update states fail: %d\n", err);
 		return err;
 	}
-	gov_devfreq = devfreq;
 
-	return err;
+	if (!devfreq->last_status.private_data) {
+		dev_warn(devfreq->dev.parent,
+			 "sprd-governor requires DDR DVFS callbacks, rejecting %s\n",
+			 dev_name(&devfreq->dev));
+		return -EINVAL;
+	}
+
+	mutex_init(&dfs_step_mutex);
+	err = sysfs_create_group(&devfreq->dev.kobj, &gov_vote_attrs);
+	if (err) {
+		dev_err(devfreq->dev.parent, "dvfs sysfs create fail: %d\n", err);
+		return err;
+	}
+
+	gov_devfreq = devfreq;
+	pulsecore_pulsegpu_register_ddr_ops(scene_dfs_request, scene_exit);
+
+	return 0;
 }
 
 static int gov_vote_stop(struct devfreq *devfreq)
 {
+	if (devfreq == gov_devfreq) {
+		pulsecore_pulsegpu_unregister_ddr_ops();
+		gov_devfreq = NULL;
+	}
 	return 0;
 }
 
@@ -992,6 +1013,7 @@ static int gov_vote_handler(struct devfreq *devfreq,
 
 struct devfreq_governor sprd_vote = {
 	.name = "sprd-governor",
+	.flags = DEVFREQ_GOV_FLAG_IMMUTABLE,
 	.get_target_freq = gov_vote_get_target_freq,
 	.event_handler = gov_vote_handler,
 };

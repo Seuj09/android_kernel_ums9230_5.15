@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Auto-extracted bit-exact from FreeYond M5A stock dtbo.img entry[1] (lcd_icnl9916_hlt_mipi_hd_90) */
+
+/ {
+	fragment {
+		target-path = "/";
+		__overlay__ {
+			lcds {
+				lcd_icnl9916_hlt_mipi_hd_90: lcd_icnl9916_hlt_mipi_hd_90 {
+					sprd,dsi-work-mode = <1>;
+					sprd,dsi-lane-number = <4>;
+					sprd,dsi-color-format = "rgb888";
+					sprd,phy-bit-clock = <1105000>;
+					sprd,phy-escape-clock = <20000>;
+					sprd,width-mm = <68>;
+					sprd,height-mm = <152>;
+					sprd,esd-check-enable = <1>;
+					sprd,esd-check-mode = <1>;
+					sprd,esd-check-period = <1000>;
+					sprd,lcd-id-register = [a1];
+					sprd,lcd-id-value-len = <1>;
+					sprd,lcd-id-value = [99];
+					sprd,lcd-id-tokernel = <0x9901>;
+					sprd,lcd-id-adc-min = <500>;
+					sprd,lcd-id-adc-max = <800>;
+					sprd,reset-on-sequence = <1 5 0 5 1 120>;
+					sprd,reset-off-sequence = <0 20>;
+					sprd,initial-command = [
+						39 00 00 04 F0 99 16 0C
+						39 00 00 15 C1 10 20 20 2C 04 30 30 04 4C 06 22 70 35 20 07 11 84 4C 00 93
+						39 00 00 07 C3 06 00 FF 00 FF 4D
+						39 00 00 0D C4 04 32 B8 40 00 BC 00 00 00 00 00 F0
+						39 00 00 18 C5 03 21 96 C8 3E 00 04 01 14 04 0E 1F C6 03 64 FF 01 04 18 22 45 14 38
+						39 00 00 0E C6 89 24 17 2B 2B 28 3F 03 16 16 00 00 00
+						39 00 00 1E B2 03 02 97 98 99 99 8B 01 49 65 71 65 71 65 71 65 71 65 71 65 71 00 00 00 55 55 00 00 00
+						39 00 00 1A B3 F3 01 02 15 95 89 00 00 7F 00 00 00 00 08 44 F3 01 01 01 01 00 00 00 00 00
+						39 00 00 21 B5 00 04 06 00 00 00 00 00 00 C1 00 2A 1A 18 16 14 12 10 0E 0C 0A 28 60 FF FC 00 00 00 00 00 00 00
+						39 00 00 21 B6 00 05 07 00 00 00 00 00 00 C1 00 2B 1B 19 17 15 13 11 0F 0D 0B 29 60 FF FC 00 00 00 00 00 00 00
+						39 00 00 17 B7 0A 0A 0A 0A 0A 0A 0A 0A 0A 0A 0A 0A 0A 0A 0A 0A 0A 0A 0A 0A 0A 0A
+						39 00 00 14 BC 00 00 00 00 04 00 FF F0 0B 33 5C 5B 33 33 00 64 3C 5E 36
+						39 00 00 0A BF 0C 19 0C 19 00 11 04 18 50
+						39 00 00 15 C0 40 93 FF FF FF 3F FF 00 FF 00 CC B1 23 45 67 89 AD FF FF F0
+						39 00 00 21 C7 76 54 32 22 23 45 67 76 30 76 54 32 22 23 45 67 76 30 31 00 01 FF FF 40 6E 6E 40 00 00 00 00 00
+						39 00 00 21 80 FF F9 EE E7 E0 D8 D6 D2 CE C2 BA B2 AB A5 9F 95 8C 85 7D 7D 74 6B 60 54 46 32 28 1C 19 15 11 0E
+						39 00 00 21 81 FF F9 EE E7 E0 D8 D6 D2 CE C2 BA B2 AB A5 9F 95 8C 85 7D 7D 74 6B 60 54 46 32 28 1C 19 15 11 0E
+						39 00 00 21 82 FF F9 EE E7 E0 D8 D6 D2 CE C2 BA B2 AB A5 9F 95 8C 85 7D 7D 74 6B 60 54 46 32 28 1C 19 15 11 0E
+						39 00 00 1A 83 01 0A 05 01 00 0A 05 01 00 0A 05 01 00 0A 06 02 00 0A 06 02 00 0A 06 02 00
+						39 00 00 1C 84 28 85 B2 DA D8 4B 61 3C 70 07 E0 B2 DA D8 4B 61 3C 70 07 E0 B2 DA D8 4B 61 3C 70
+						15 00 00 0B C2 11 65 01 10 00 01 80 02 21 43
+						15 00 00 02 CA 01
+						39 00 00 04 F0 00 00 00
+						39 00 00 03 35 00 00
+						39 78 00 03 11 00 00
+						39 32 00 03 29 00 00
+						39 00 00 03 6D 02 00
+						];
+					sprd,sleep-in-command = [
+						23 00 00 02 26 08
+						23 23 00 02 28 00
+						23 78 00 02 10 00
+						];
+					sprd,sleep-out-command = [
+						23 78 00 02 11 00
+						23 23 00 02 29 00
+						23 00 00 02 26 01
+						];
+
+					display-timings {
+						native-mode = <&lcd_icnl9916_hlt_mipi_hd_timing0>;
+
+						lcd_icnl9916_hlt_mipi_hd_timing0: timing0 {
+							clock-frequency = <153600000>;
+							hactive = <720>;
+							vactive = <1612>;
+							hback-porch = <76>;
+							hfront-porch = <152>;
+							vback-porch = <32>;
+							vfront-porch = <1020>;
+							hsync-len = <4>;
+							vsync-len = <4>;
+						};
+
+						lcd_icnl9916_hlt_mipi_hd_timing1: timing1 {
+							clock-frequency = <153600000>;
+							hactive = <720>;
+							vactive = <1612>;
+							hback-porch = <76>;
+							hfront-porch = <76>;
+							vback-porch = <32>;
+							vfront-porch = <300>;
+							hsync-len = <4>;
+							vsync-len = <4>;
+						};
+					};
+				};
+			};
+		};
+	};
+};

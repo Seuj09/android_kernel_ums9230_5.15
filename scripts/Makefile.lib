@@ -200,7 +200,10 @@ quiet_modtag = $(if $(part-of-module),[M],   )
 modkern_cflags =                                          \
 	$(if $(part-of-module),                           \
 		$(KBUILD_CFLAGS_MODULE) $(CFLAGS_MODULE), \
-		$(KBUILD_CFLAGS_KERNEL) $(CFLAGS_KERNEL) $(modfile_flags))
+		$(KBUILD_CFLAGS_KERNEL) $(CFLAGS_KERNEL) $(modfile_flags) \
+		$(if $(and $(filter y,$(CONFIG_PGO_CLANG)),$(if $(KBUILD_EXTMOD),,y)), \
+			$(if $(patsubst n%,,$(PGO_PROFILE_$(basetarget).o)$(PGO_PROFILE)$(GCOV_PROFILE_$(basetarget).o)$(GCOV_PROFILE)y), \
+				$(CFLAGS_PGO_CLANG))))
 
 modkern_aflags = $(if $(part-of-module),				\
 			$(KBUILD_AFLAGS_MODULE) $(AFLAGS_MODULE),	\
