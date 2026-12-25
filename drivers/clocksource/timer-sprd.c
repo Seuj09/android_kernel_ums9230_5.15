@@ -121,7 +121,8 @@ static irqreturn_t sprd_timer_interrupt(int irq, void *dev_id)
 	if (clockevent_state_oneshot(ce))
 		sprd_timer_disable(timer_of_base(to));
 
-	ce->event_handler(ce);
+	if (ce->event_handler)
+		ce->event_handler(ce);
 	return IRQ_HANDLED;
 }
 

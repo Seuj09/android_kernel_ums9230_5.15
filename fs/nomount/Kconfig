@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Kconfig for NoMount
+
+config NOMOUNT
+	bool "NoMount Path Redirection Subsystem"
+	default n
+	select KEYS
+	help
+	  NoMount allows path redirection and virtual file injection
+	  without mounting filesystems. Useful for systemless modifications.

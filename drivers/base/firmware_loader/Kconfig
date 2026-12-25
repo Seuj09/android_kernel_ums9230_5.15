@@ -91,6 +91,25 @@ config EXTRA_FIRMWARE_DIR
 	  This option controls the directory in which the kernel build system
 	  looks for the firmware files listed in the EXTRA_FIRMWARE option.
 
+config FW_LOADER_BUILTIN_FALLBACK
+	bool "Use built-in firmware only when the filesystem copy cannot be read"
+	depends on FW_LOADER = y && EXTRA_FIRMWARE != ""
+	help
+	  By default, firmware listed in EXTRA_FIRMWARE is used in preference
+	  to files on the filesystem. With this option the kernel first tries
+	  the firmware search path (for example /vendor/firmware and
+	  /odm/firmware) and only uses the built-in copy when that read fails,
+	  for example with -EACCES when the SELinux policy does not grant
+	  system:firmware_load.
+
+	  Fallback copies must be listed in EXTRA_FIRMWARE as
+	  "<androidboot.hardware>/<name>" (e.g. "X6525/wcnmodem.bin"). Only
+	  the copy for the running board, taken from androidboot.hardware on
+	  the kernel command line, is ever used, so a kernel shared by several
+	  boards never loads another board's files.
+
+	  If unsure, say N.
+
 config FW_LOADER_USER_HELPER
 	bool "Enable the firmware sysfs fallback mechanism"
 	select FW_LOADER_SYSFS

@@ -189,9 +189,9 @@ if [ "$DTBO_ONLY" = "1" ]; then
     MULTI_ARGS=()
     for idx in $(seq 0 20); do
       case "$idx" in
-        1|19)  MULTI_ARGS+=("$DTBO_FILE" "--id=0x0"        "--rev=0x0") ;;
-        2|18)  MULTI_ARGS+=("$DTBO_FILE" "--id=0x0"        "--rev=0x0") ;;
-        13|17) MULTI_ARGS+=("$DTBO_FILE" "--id=0x00001100" "--rev=0x0") ;;
+        1|19)  MULTI_ARGS+=("$DTBO_X6528"  "--id=0x0"        "--rev=0x0") ;;
+        2|18)  MULTI_ARGS+=("$DTBO_X6528B" "--id=0x0"        "--rev=0x0") ;;
+        13|17) MULTI_ARGS+=("$DTBO_M5A"    "--id=0x00001100" "--rev=0x0") ;;
         *)     MULTI_ARGS+=("$DTBO_FILE"   "--id=0x00001900" "--rev=0x0") ;;
       esac
     done
@@ -295,6 +295,7 @@ REQUIRED_EXT_MODULES=(
   "common/camera/cpp"
   "common/camera/flash/flash_drv"
   "common/camera/flash/aw36515"
+  "common/camera/flash/ocp8137"
   "common/camera/flash/ocp81375"
   "common/camera/sensor"
   "common/camera/core"
@@ -406,9 +407,9 @@ if [ -f "$MKDTBOIMG" ]; then
   MULTI_ARGS=()
   for idx in $(seq 0 20); do
     case "$idx" in
-      1|19)  MULTI_ARGS+=("$DTBO_FILE" "--id=0x0"        "--rev=0x0") ;;
-      2|18)  MULTI_ARGS+=("$DTBO_FILE" "--id=0x0"        "--rev=0x0") ;;
-      13|17) MULTI_ARGS+=("$DTBO_FILE" "--id=0x00001100" "--rev=0x0") ;;
+      1|19)  MULTI_ARGS+=("$DTBO_X6528"  "--id=0x0"        "--rev=0x0") ;;
+      2|18)  MULTI_ARGS+=("$DTBO_X6528B" "--id=0x0"        "--rev=0x0") ;;
+      13|17) MULTI_ARGS+=("$DTBO_M5A"    "--id=0x00001100" "--rev=0x0") ;;
       *)     MULTI_ARGS+=("$DTBO_FILE"   "--id=0x00001900" "--rev=0x0") ;;
     esac
   done
@@ -546,7 +547,7 @@ vb_seeds = [
     "sprd_tcpm", "sc27xx_typec", "sc27xx_pd", "musb_hdrc", "musb_sprd",
     "sprd-dma", "unisoc-iommu", "ion_ipc_trusty", "sprd-dmabuf", "cma_heap", "system_heap",
     "apsys-dvfs", "sprd-gsp", "sprd-drm",
-    "omnivision_tcm-modules", "novatek_nt36528_spi_ts", "focaltech_touch-modules",
+    "omnivision_tcm-modules", "novatek_nt36528_spi_ts", "focaltech_touch-modules", "chipone_icnl9916",
     "sprd_battery_info", "sc27xx_fuel_gauge", "aw32257_charger", "sc76930_charger",
     "bq2560x-charger", "eta6937-charger", "sc27xx_fast_charger", "sprd-charger-manager",
     "zsmalloc", "zram",
@@ -639,7 +640,7 @@ charger_load = closed_subset([
     "leds-sc27xx-bltc", "ledtrig-pattern", "sc27xx_tsensor_thermal",
     "sprd_thermal", "sprd_soc_thm", "sprd_thermal_ctl",
     "sprd_cpu_cooling", "sprd_map", "trusty-tui",
-    "bq2560x-charger", "eta6937-charger", "sc27xx_fast_charger",
+    "bq2560x-charger", "bq2597x-charger", "eta6937-charger", "sc27xx_fast_charger",
 ], vd_set)
 
 cali_load = closed_subset([
@@ -738,6 +739,10 @@ for req_y in (
     "CONFIG_OVERLAY_FS=y",
     "CONFIG_SPRD_SENSOR_HUB=m",
     "CONFIG_SPRD_IMS_BRIDGE=m",
+    "CONFIG_TOUCHSCREEN_CHIPONE_ICNL9916=m",
+    "CONFIG_CHARGER_BQ2597X=m",
+    "CONFIG_FINGERPRINT_CHIPONE_FP=m",
+    "CONFIG_NFC_PN557=m",
     "CONFIG_PREEMPT_LAZY=y",
     "CONFIG_PREEMPT_DYNAMIC=y",
     "CONFIG_MQ_IOSCHED_PULSEIO=y",
@@ -766,19 +771,28 @@ for req_y in (
     "CONFIG_HZ_300=y",
     "CONFIG_ARM64_UMS9230_TUNE=y",
     "CONFIG_KSU=y",
-    'CONFIG_EXTRA_FIRMWARE="hdl_firmware_00.img hdl_firmware_01.img focaltech_ts_fw.bin novatek_ts_fw.bin wcnmodem.bin gnssmodem.bin wifi_board_config.ini bt_configure_pskey.ini bt_configure_rf.ini fm_board_config.ini regulatory.db regulatory.db.p7s fsmaudio_params.bin fsmaudio_params_fast.bin fsmaudio_params_voip.bin"',
+    "CONFIG_NOMOUNT=y",
+    "CONFIG_FW_LOADER_BUILTIN_FALLBACK=y",
+    'CONFIG_EXTRA_FIRMWARE="X6525/hdl_firmware_00.img X6525/hdl_firmware_01.img X6525/focaltech_ts_fw.bin X6525/novatek_ts_fw.bin X6525/wcnmodem.bin X6525/gnssmodem.bin X6525/wifi_board_config.ini X6525/bt_configure_pskey.ini X6525/bt_configure_rf.ini X6525/fm_board_config.ini X6525/regulatory.db X6525/regulatory.db.p7s X6525/fsmaudio_params.bin X6525/fsmaudio_params_fast.bin X6525/fsmaudio_params_voip.bin"',
     'CONFIG_EXTRA_FIRMWARE_DIR="firmware"',
 ):
     assert req_y in ik_lines, f"CRITICAL IKCONFIG mismatch: missing {req_y}"
 for fw_name in (
-    b"hdl_firmware_00.img",
-    b"hdl_firmware_01.img",
-    b"focaltech_ts_fw.bin",
-    b"novatek_ts_fw.bin",
-    b"wcnmodem.bin",
-    b"gnssmodem.bin",
-    b"wifi_board_config.ini",
-    b"regulatory.db",
+    b"X6525/hdl_firmware_00.img",
+    b"X6525/hdl_firmware_01.img",
+    b"X6525/focaltech_ts_fw.bin",
+    b"X6525/novatek_ts_fw.bin",
+    b"X6525/wcnmodem.bin",
+    b"X6525/gnssmodem.bin",
+    b"X6525/wifi_board_config.ini",
+    b"X6525/bt_configure_pskey.ini",
+    b"X6525/bt_configure_rf.ini",
+    b"X6525/fm_board_config.ini",
+    b"X6525/regulatory.db",
+    b"X6525/regulatory.db.p7s",
+    b"X6525/fsmaudio_params.bin",
+    b"X6525/fsmaudio_params_fast.bin",
+    b"X6525/fsmaudio_params_voip.bin",
 ):
     assert fw_name in img_bytes, f"CRITICAL Image missing built-in firmware marker {fw_name!r}"
 lto_mode = os.environ.get("LTO_MODE", "full")
@@ -898,9 +912,23 @@ for path, exp_cnt, check_entries in [
             assert eid == exp_id and erev == 0 and (c0, c1, c2, c3) == (0, 0, 0, 0), f"Bad entry[{idx}] in {path}"
             assert struct.unpack(">I", b[fo:fo+4])[0] == 0xd00dfeed, f"Bad FDT magic in {path}"
         if path.endswith("dtbo-x6525-multi.img"):
-            spans = {struct.unpack(">2I", b[eoff+i*esz:eoff+i*esz+8]) for i in range(ecnt)}
-            want = open(f"{dist}/dtbo/ums9230-x6525-overlay.dtbo", "rb").read()
-            assert all(b[o:o+n] == want for n, o in spans), "non-X6525 overlay in DTBO table"
+            ovl_bytes = {
+                "x6525": open(f"{dist}/dtbo/ums9230-x6525-overlay.dtbo", "rb").read(),
+                "x6528": open(f"{dist}/dtbo/ums9230-x6528-overlay.dtbo", "rb").read(),
+                "x6528b": open(f"{dist}/dtbo/ums9230-x6528b-overlay.dtbo", "rb").read(),
+                "m5a": open(f"{dist}/dtbo/ums9230-m5a-overlay.dtbo", "rb").read(),
+            }
+            for i in range(ecnt):
+                n, o = struct.unpack(">2I", b[eoff+i*esz:eoff+i*esz+8])
+                if i in (1, 19):
+                    want = ovl_bytes["x6528"]
+                elif i in (2, 18):
+                    want = ovl_bytes["x6528b"]
+                elif i in (13, 17):
+                    want = ovl_bytes["m5a"]
+                else:
+                    want = ovl_bytes["x6525"]
+                assert b[o:o+n] == want, f"DTBO slot {i} payload mismatch!"
 
 # 3. Verify M2+M3 vendor_boot and vendor_dlkm module completeness & zero duplicate WCN/GNSS
 m2_vb_required = (
@@ -910,7 +938,7 @@ m2_vb_required = (
     "sprd_usbpinmux.ko", "extcon-usb-gpio.ko", "sprd_power_manager.ko",
     "sprd-dmabuf.ko", "sprd-gsp.ko", "sprd-drm.ko", "unisoc_mm_reclaim.ko",
     "musb_sprd.ko", "omnivision_tcm-modules.ko", "novatek_nt36528_spi_ts.ko",
-    "focaltech_touch-modules.ko", "thermal-generic-adc.ko",
+    "focaltech_touch-modules.ko", "chipone_icnl9916.ko", "thermal-generic-adc.ko",
     "sprd_trng.ko",
 )
 for req in m2_vb_required:
@@ -924,19 +952,19 @@ for dup in ("wcn_bsp.ko", "gnss_common_ctl_all.ko", "gnss_dbg.ko", "gnss_pmnotif
     assert dup not in all_mods, f"CRITICAL: Duplicate in-tree WCN/GNSS module {dup} present!"
 
 m2_vd_required = (
-    # GPU & Thermal
-    "mali_kbase.ko", "sprd_thermal.ko", "sprd_thermal_ctl.ko",
-    # Universal Fingerprint (Goodix + Silead + Microarray)
-    "goodix_fp.ko", "silead_fp.ko", "microarray_fp.ko",
-    # In-Tree Sensorhub & IMS Bridge
-    "sensorhub.ko", "ims_bridge.ko",
+    # GPU, Thermal & Charge Pump
+    "mali_kbase.ko", "sprd_thermal.ko", "sprd_thermal_ctl.ko", "bq2597x-charger.ko",
+    # Universal Fingerprint (Goodix + Silead + Microarray + Chipone)
+    "goodix_fp.ko", "silead_fp.ko", "microarray_fp.ko", "chipone_fp.ko",
+    # In-Tree Sensorhub, IMS Bridge & X6528B PN557 NFC
+    "sensorhub.ko", "ims_bridge.ko", "pn557.ko",
     # WCN / Wi-Fi / BT / FM / GNSS (cfg80211 + 7 external WCN mods)
     "cfg80211.ko", "unisoc_wcn_bsp.ko", "sprd_wlan_combo.ko",
     "sprdbt_tty.ko", "sprd_fm.ko",
     "unisoc_gnss_common_ctl_all.ko", "unisoc_gnss_dbg.ko", "unisoc_gnss_pmnotify_ctl.ko",
-    # Camera & Flashlight (8 mods)
+    # Camera & Flashlight (9 mods)
     "sprd_camsys_pw_domain.ko", "mmdvfs.ko", "sprd_cpp.ko",
-    "sprd_flash_drv.ko", "flash_ic_aw36515.ko", "flash_ic_ocp81375.ko",
+    "sprd_flash_drv.ko", "flash_ic_aw36515.ko", "flash_ic_ocp8137.ko", "flash_ic_ocp81375.ko",
     "sprd_sensor.ko", "sprd_camera.ko",
     # Video VPU & JPG (3 mods)
     "sprd-vsp-pw-domain.ko", "vpu.ko", "jpg.ko",
@@ -1007,9 +1035,9 @@ FCEOF
     || mkfs.erofs -zlz4 -T 0 --all-root --file-contexts="$VD_FC" "$DIST_DIR/vendor_dlkm/vendor_dlkm.img" "$VD_IMG_ROOT"
   python3 -c 'import sys; d=open(sys.argv[1],"rb").read(); assert b"u:object_r:vendor_file:s0" in d, "vendor_dlkm.img missing SELinux label!"' "$DIST_DIR/vendor_dlkm/vendor_dlkm.img"
   VD_SZ=$(stat -c%s "$DIST_DIR/vendor_dlkm/vendor_dlkm.img")
-  echo "Built SELinux-labeled EROFS vendor_dlkm.img: $VD_SZ bytes (X6525 cap = 9555968 bytes)"
-  if [ "$VD_SZ" -gt 9555968 ]; then
-    echo "ERROR: vendor_dlkm.img ($VD_SZ bytes) exceeds X6525 9.11 MiB partition cap (9555968 bytes)!" >&2
+  echo "Built SELinux-labeled EROFS vendor_dlkm.img: $VD_SZ bytes (FreeYond M5A hard cap = 7290880 bytes; X6525 cap = 9555968 bytes)"
+  if [ "$VD_SZ" -gt 7290880 ]; then
+    echo "ERROR: vendor_dlkm.img ($VD_SZ bytes) exceeds FreeYond M5A 7.29 MiB partition cap (7290880 bytes)!" >&2
     exit 1
   fi
 fi

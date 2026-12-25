@@ -257,4 +257,6 @@ source "drivers/trusty/Kconfig"
 
 source "drivers/pulsecore/Kconfig"
 
+source "drivers/nfc/pn557/Kconfig"
+
 endmenu

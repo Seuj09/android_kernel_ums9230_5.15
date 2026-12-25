@@ -1129,4 +1129,11 @@ config CHARGER_SC76930
 	  Say Y or M here to enable support for the SC76930 I2C switching
 	  charger used on Infinix Hot 40i (X6528/X6528B) Unisoc UMS9230 boards.
 
+config CHARGER_BQ2597X
+	tristate "TI BQ2597X Charger"
+	depends on I2C && OF && GPIOLIB && CHARGER_MANAGER
+	help
+	  Say Y or M here to enable support for the TI BQ2597X charge pump
+	  charger used on FreeYond M5A (UMS9230).
+
 endif # POWER_SUPPLY

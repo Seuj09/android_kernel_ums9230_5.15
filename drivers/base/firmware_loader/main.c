@@ -821,7 +821,8 @@ _request_firmware_prepare(struct firmware **firmware_p, const char *name,
 		return -ENOMEM;
 	}
 
-	if (firmware_request_builtin_buf(firmware, name, dbuf, size)) {
+	if (!IS_ENABLED(CONFIG_FW_LOADER_BUILTIN_FALLBACK) &&
+	    firmware_request_builtin_buf(firmware, name, dbuf, size)) {
 		dev_dbg(device, "using built-in %s\n", name);
 		return 0; /* assigned */
 	}
@@ -887,6 +888,85 @@ static void fw_log_firmware_info(const struct firmware *fw, const char *name, st
 static void fw_log_firmware_info(const struct firmware *fw, const char *name,
 				 struct device *device)
 {}
+#endif
+
+#ifdef CONFIG_FW_LOADER_BUILTIN_FALLBACK
+/*
+ * Built-in fallback firmware is stored as "<androidboot.hardware>/<name>", so a
+ * kernel shared by several boards never hands one board another board's files.
+ * Boards without a matching directory get no fallback at all.
+ */
+static char *fw_builtin_fallback_name(const char *name)
+{
+	static const char key[] = "androidboot.hardware=";
+	const char *p;
+	size_t len;
+
+	if (!saved_command_line || !name || !name[0])
+		return NULL;
+
+	for (p = saved_command_line; (p = strstr(p, key)); p++)
+		if (p == saved_command_line || p[-1] == ' ' || p[-1] == '\t')
+			break;
+	if (!p)
+		return NULL;
+
+	p += sizeof(key) - 1;
+	len = strcspn(p, " \t\n");
+	if (!len || len > 32 || strnchr(p, len, '/') ||
+	    (len == 1 && p[0] == '.') ||
+	    (len == 2 && p[0] == '.' && p[1] == '.'))
+		return NULL;
+
+	return kasprintf(GFP_KERNEL, "%.*s/%s", (int)len, p, name);
+}
+
+/*
+ * With CONFIG_FW_LOADER_BUILTIN_FALLBACK the built-in copy is only used after
+ * the filesystem search has failed, e.g. with -EACCES when the SELinux policy
+ * does not grant system:firmware_load (checked since Linux 6.14). The data is
+ * copied into fw_priv so caching, batched waiters and release_firmware()
+ * behave exactly as for a file read from disk.
+ */
+static int fw_builtin_fallback(struct device *device, struct fw_priv *fw_priv)
+{
+	struct firmware bfw = {};
+	char *bname;
+	bool found;
+
+	bname = fw_builtin_fallback_name(fw_priv->fw_name);
+	if (!bname)
+		return -ENOENT;
+	found = firmware_request_builtin(&bfw, bname);
+	kfree(bname);
+	if (!found || !bfw.size)
+		return -ENOENT;
+
+	if (fw_priv->data) {
+		/* request_firmware_into_buf(): the caller owns the buffer */
+		if (fw_priv->allocated_size < bfw.size)
+			return -EFBIG;
+	} else {
+#ifdef CONFIG_FW_LOADER_PAGED_BUF
+		fw_priv->is_paged_buf = false;
+#endif
+		fw_priv->data = vmalloc(bfw.size);
+		if (!fw_priv->data)
+			return -ENOMEM;
+	}
+	memcpy(fw_priv->data, bfw.data, bfw.size);
+	fw_priv->size = bfw.size;
+	fw_state_done(fw_priv);
+	dev_info(device, "using built-in fallback for %s, filesystem copy unavailable\n",
+		 fw_priv->fw_name);
+	return 0;
+}
+#else
+static inline int fw_builtin_fallback(struct device *device,
+				      struct fw_priv *fw_priv)
+{
+	return -ENOENT;
+}
 #endif
 
 /* called from request_firmware() and request_firmware_work_func() */
@@ -963,6 +1043,9 @@ _request_firmware(const struct firmware **firmware_p, const char *name,
 #endif
 	if (ret == -ENOENT && nondirect)
 		ret = firmware_fallback_platform(fw->priv);
+
+	if (ret && nondirect && !fw_builtin_fallback(device, fw->priv))
+		ret = 0;
 
 	if (ret) {
 		if (!(opt_flags & FW_OPT_NO_WARN))

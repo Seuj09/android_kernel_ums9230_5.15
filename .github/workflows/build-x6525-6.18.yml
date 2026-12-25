@@ -1,4 +1,4 @@
-name: Build X6525 UMS9230 6.18 GKI M2+M3
+name: Build UMS9230 (X6525/X6528/X6528B/M5A) 6.18 GKI M2+M3
 
 on:
   push:
@@ -187,7 +187,7 @@ jobs:
         if: ${{ success() && inputs.dtbo_only != true }}
         uses: actions/upload-artifact@v4
         with:
-          name: Helix-Tweaked-X6525-6.18-v1.0-AK3-${{ github.run_number }}
+          name: Helix-Tweaked-UMS9230-6.18-v1.0-AK3-${{ github.run_number }}
           path: dist/anykernel3/
           retention-days: 14
 

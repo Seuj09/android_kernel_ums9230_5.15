@@ -1857,6 +1857,9 @@ static irqreturn_t sc27xx_pd_irq(int irq, void *dev_id)
 			pd->ignore_hard_reset = true;
 			regmap_update_bits(pd->regmap, pd->base + SC27XX_INT_EN,
 					   rx_error_mask, ~rx_error_mask);
+		} else {
+			pd->rx_error_cnt = 1;
+			pd->rx_err_start_time = cur_time;
 		}
 	}
 

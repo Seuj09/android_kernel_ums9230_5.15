@@ -604,12 +604,16 @@ static int sprd_i2c_dma_request(struct sprd_i2c *i2c_dev)
 	i2c_dev->dma.dma_chan[SPRD_I2C_TX] = dma_request_chan(i2c_dev->dev, "tx");
 
 	if (IS_ERR_OR_NULL(i2c_dev->dma.dma_chan[SPRD_I2C_TX])) {
-		if (PTR_ERR(i2c_dev->dma.dma_chan[SPRD_I2C_TX]) == -EPROBE_DEFER)
-			return PTR_ERR(i2c_dev->dma.dma_chan[SPRD_I2C_TX]);
+		int err = PTR_ERR(i2c_dev->dma.dma_chan[SPRD_I2C_TX]);
+
+		dma_release_channel(i2c_dev->dma.dma_chan[SPRD_I2C_RX]);
+		i2c_dev->dma.dma_chan[SPRD_I2C_RX] = NULL;
+		i2c_dev->dma.dma_chan[SPRD_I2C_TX] = NULL;
+		if (err == -EPROBE_DEFER)
+			return err;
 
 		dev_err(i2c_dev->dev, "request TX DMA channel failed!\n");
-		dma_release_channel(i2c_dev->dma.dma_chan[SPRD_I2C_RX]);
-		return PTR_ERR(i2c_dev->dma.dma_chan[SPRD_I2C_TX]);
+		return err ? err : -ENODEV;
 	}
 
 	return 0;
@@ -923,19 +927,24 @@ static int sprd_i2c_probe(struct platform_device *pdev)
 		reset_control_reset(i2c_dev->rst);
 	}
 
-	ret = sprd_i2c_dma_request(i2c_dev);
-
-	if (ret) {
-		dev_info(i2c_dev->dev, "i2c use no dma mode, ret = %d\n", ret);
+	if (of_property_read_bool(dev->of_node, "sprd,disable-dma")) {
+		dev_info(i2c_dev->dev, "DMA disabled by device tree\n");
 		i2c_dev->dma.dma_enable = false;
 	} else {
-		dev_info(i2c_dev->dev, "dma_RX_chnID = %d\n",
-			i2c_dev->dma.dma_chan[SPRD_I2C_RX]->chan_id);
-		dev_info(i2c_dev->dev, "dma_TX_chnID = %d\n",
-			i2c_dev->dma.dma_chan[SPRD_I2C_TX]->chan_id);
-		i2c_dev->dma.dma_enable = true;
-		sprd_i2c_dma_release(i2c_dev);
-		init_completion(&i2c_dev->dma_complete);
+		ret = sprd_i2c_dma_request(i2c_dev);
+
+		if (ret) {
+			dev_info(i2c_dev->dev, "i2c use no dma mode, ret = %d\n", ret);
+			i2c_dev->dma.dma_enable = false;
+		} else {
+			dev_info(i2c_dev->dev, "dma_RX_chnID = %d\n",
+				i2c_dev->dma.dma_chan[SPRD_I2C_RX]->chan_id);
+			dev_info(i2c_dev->dev, "dma_TX_chnID = %d\n",
+				i2c_dev->dma.dma_chan[SPRD_I2C_TX]->chan_id);
+			i2c_dev->dma.dma_enable = true;
+			sprd_i2c_dma_release(i2c_dev);
+			init_completion(&i2c_dev->dma_complete);
+		}
 	}
 
 	ret = clk_prepare_enable(i2c_dev->clk);

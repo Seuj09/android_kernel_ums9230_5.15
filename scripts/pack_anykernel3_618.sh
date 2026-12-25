@@ -333,11 +333,7 @@ chmod 755 "\$BIN/ak3_avbfooter" 2>/dev/null || true
 ui_print " ";
 ui_print "==============================================";
 ui_print " Helix-Tweaked v1.0 (${KREL})";
-ui_print " Infinix Smart 8 (X6525) only";
-case "\$(getprop ro.product.device 2>/dev/null)|\$(getprop ro.product.vendor.device 2>/dev/null)" in
-  *[Xx]6525*) ;;
-  *) ui_print " WARNING: device props do not say X6525. Untested hardware." ;;
-esac;
+ui_print " UMS9230 (X6525 / X6528 / X6528B / M5A)";
 ui_print " Target active slot: \${SLOT:-single}";
 ui_print " Inactive slot & vbmeta will NOT be touched!";
 ui_print "==============================================";
@@ -376,7 +372,7 @@ write_block_img() {
 }
 
 # ============================================================================
-# Device safety check (before any partition/super mutation)
+# Device detection (FreeYond M5A skips dtbo overwrite to preserve OEM signature)
 # ============================================================================
 IS_M5A=0;
 DTBO_UNSIGNED_WARN=0;
@@ -396,11 +392,6 @@ case "\$CMDLINE_HW|\$SCID_STR|\$PROD_STR" in
     esac;
     ;;
 esac;
-
-# v1.0 drops M5A touch and size limits: stop before anything is written
-if [ "\$IS_M5A" = "1" ]; then
-  abort "FreeYond M5A detected. This build is X6525 only.";
-fi;
 
 # ============================================================================
 # [0/4] Pre-flight vendor_dlkm\${SLOT} (ensure RW mapping + 4KB write probe)
@@ -741,7 +732,7 @@ chmod 755 "$PKGROOT/anykernel.sh"
 
 # 5. Create flashable zip
 echo "=== [AK3 5/5] Creating flashable AnyKernel3 zip ==="
-ZIP_NAME="Helix-Tweaked-X6525-6.18-v1.0-AK3.zip"
+ZIP_NAME="Helix-Tweaked-UMS9230-6.18-v1.0-AK3.zip"
 ZIP_OUT="$DIST_DIR/anykernel3/$ZIP_NAME"
 if command -v zip >/dev/null 2>&1; then
   (cd "$PKGROOT" && zip -r9 -q "$ZIP_OUT" .)

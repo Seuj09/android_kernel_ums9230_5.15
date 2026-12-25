@@ -126,6 +126,7 @@ CONFIG_FUEL_GAUGE_SC27XX=m
 CONFIG_CHARGER_AW32257=m
 CONFIG_CHARGER_SC76930=m
 CONFIG_CHARGER_BQ2560X=m
+CONFIG_CHARGER_BQ2597X=m
 CONFIG_CHARGER_ETA6937=m
 CONFIG_CHARGER_SC2731=m
 CONFIG_FAST_CHARGER_SC27XX=m
@@ -287,12 +288,14 @@ CONFIG_CFG80211_USE_KERNEL_REGDB_KEYS=y
 # CONFIG_CFG80211_WEXT is not set
 # CONFIG_MAC80211 is not set
 
-# In-Tree M2 Peripherals (Sensorhub, IMS Bridge, FreeYond M5A ICNL9916 TDDI touch)
+# In-Tree M2 Peripherals (Sensorhub, IMS Bridge, FreeYond M5A ICNL9916 TDDI touch & Chipone FP, X6528B PN557 NFC)
 CONFIG_SPRD_SENSOR_HUB=m
 CONFIG_SPRD_IMS_BRIDGE=m
 # CONFIG_SPRD_IMS_BRIDGE_TEST is not set
 # CONFIG_SPRD_IMS_BRIDGE_TRANSIT is not set
-# CONFIG_TOUCHSCREEN_CHIPONE_ICNL9916 is not set
+CONFIG_TOUCHSCREEN_CHIPONE_ICNL9916=m
+CONFIG_FINGERPRINT_CHIPONE_FP=m
+CONFIG_NFC_PN557=m
 
 # Android 14/15 netd Legacy xtables compatibility
 CONFIG_NETFILTER_XTABLES_COMPAT=y
@@ -392,7 +395,7 @@ CONFIG_PULSECORE_IOFLOW=y
 CONFIG_PULSECORE_BINDERPULSE=y
 CONFIG_PULSECORE_PULSEGUARD=y
 
-# Full M3 — Built-in ReSukiSU (KernelSU) root via GKI tracepoint hooks
+# Full M3 — Built-in ReSukiSU (KernelSU) root via GKI tracepoint hooks & NoMount VFS redirection
 CONFIG_KPROBES=y
 CONFIG_KPROBE_EVENTS=y
 CONFIG_KSU=y
@@ -401,13 +404,16 @@ CONFIG_KSU_TRACEPOINT_HOOK=y
 # CONFIG_KSU_MANUAL_HOOK is not set
 # CONFIG_KSU_SUSFS is not set
 # CONFIG_KSU_DEBUG is not set
+CONFIG_NOMOUNT=y
 
 # Lazy preemption by default; preempt=full on the cmdline overrides
 # CONFIG_PREEMPT is not set
 CONFIG_PREEMPT_LAZY=y
 CONFIG_PREEMPT_DYNAMIC=y
 
-# Built-in X6525 kernel firmware (touch, WCN/Wi-Fi/BT/FM/GNSS, regulatory, audio PA)
-# Avoids 6.14+ SELinux system:firmware_load denial on Enforcing vendor_file/odm_file
-CONFIG_EXTRA_FIRMWARE="hdl_firmware_00.img hdl_firmware_01.img focaltech_ts_fw.bin novatek_ts_fw.bin wcnmodem.bin gnssmodem.bin wifi_board_config.ini bt_configure_pskey.ini bt_configure_rf.ini fm_board_config.ini regulatory.db regulatory.db.p7s fsmaudio_params.bin fsmaudio_params_fast.bin fsmaudio_params_voip.bin"
+# Per-board built-in firmware fallback (touch, WCN/Wi-Fi/BT/FM/GNSS, regulatory, audio PA)
+# Tries /odm/firmware & /vendor/firmware FIRST; falls back to firmware/<androidboot.hardware>/<name>
+# ONLY on failure (avoids 6.14+ SELinux system:firmware_load denial without overriding other boards)
+CONFIG_EXTRA_FIRMWARE="X6525/hdl_firmware_00.img X6525/hdl_firmware_01.img X6525/focaltech_ts_fw.bin X6525/novatek_ts_fw.bin X6525/wcnmodem.bin X6525/gnssmodem.bin X6525/wifi_board_config.ini X6525/bt_configure_pskey.ini X6525/bt_configure_rf.ini X6525/fm_board_config.ini X6525/regulatory.db X6525/regulatory.db.p7s X6525/fsmaudio_params.bin X6525/fsmaudio_params_fast.bin X6525/fsmaudio_params_voip.bin"
 CONFIG_EXTRA_FIRMWARE_DIR="firmware"
+CONFIG_FW_LOADER_BUILTIN_FALLBACK=y

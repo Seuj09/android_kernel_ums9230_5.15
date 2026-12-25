@@ -274,6 +274,7 @@
 
 &i2c0 {
 	status = "okay";
+	sprd,disable-dma;
 	clock-frequency = <400000>;
 	#address-cells = <1>;
 	#size-cells = <0>;
@@ -302,6 +303,7 @@
 
 &i2c1 {
 	status = "okay";
+	sprd,disable-dma;
 	clock-frequency = <400000>;
 	#address-cells = <1>;
 	#size-cells = <0>;
@@ -345,6 +347,7 @@
 
 &i2c3 {
 	status = "okay";
+	sprd,disable-dma;
 	clock-frequency = <400000>;
 	#address-cells = <1>;
 	#size-cells = <0>;
@@ -366,12 +369,14 @@
 
 &i2c4 {
 	status = "okay";
+	sprd,disable-dma;
 	#address-cells = <1>;
 	#size-cells = <0>;
 };
 
 &i2c5 {
 	status = "okay";
+	sprd,disable-dma;
 	clock-frequency = <400000>;
 	#address-cells = <1>;
 	#size-cells = <0>;
@@ -402,6 +407,7 @@
 
 &i2c6 {
 	status = "okay";
+	sprd,disable-dma;
 	clock-frequency = <400000>;
 	#address-cells = <1>;
 	#size-cells = <0>;
