@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config NFC_PN557
+	tristate "NXP PN557 NCI based NFC I2C Slave Driver"
+	depends on I2C && OF && GPIOLIB && ARCH_SPRD && m
+	help
+	  This enables the NXP PN557 / SNxxx NCI NFC I2C driver used on
+	  Infinix Hot 40i NFC (X6528B, UMS9230). NCI protocol logic resides
+	  in userspace and has no kernel NFC stack dependencies.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called pn557.
